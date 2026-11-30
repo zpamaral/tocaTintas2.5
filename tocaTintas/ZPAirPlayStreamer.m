@@ -101,6 +101,7 @@ static NSFileHandle *ZPDiarioDoRaopPlayParaStderr(void) {
 @property (nonatomic, strong) NSString *port;
 @property (nonatomic, strong) NSString *identificador;
 @property (nonatomic, strong) NSTask *raopTask;
+@property (nonatomic, strong) NSDate *raopLancadoEm;   // para o relançamento sem pausa (ver -restartStreamingAfterFailure)
 @property (nonatomic, strong) NSPipe *inputPipe;
 @property (nonatomic, strong) AVAudioEngine *audioEngine;
 
@@ -872,8 +873,16 @@ static void sendCommandWithInfo(NSDictionary *info, NSString *command) {
     });
 
     // Pequena pausa para não entrar em ciclo apertado se o alvo estiver
-    // mesmo inacessível (cada tentativa também passa pelo wake-up)
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.0 * NSEC_PER_SEC)),
+    // mesmo inacessível (cada tentativa também passa pelo wake-up). Se o
+    // raop_play tocou mais de um minuto, não há ciclo nenhum: o Apple TV (NAD)
+    // fecha às vezes a sessão por iniciativa própria (2026-11-30, visto numa
+    // captura: o raop_play mandava tudo bem até ao fim), e cada segundo aqui é
+    // um segundo de silêncio. O dispatch para o principal mantém-se, para a
+    // paragem da captura lá de cima ficar à frente do arranque.
+    NSDate *lancado = self.raopLancadoEm;
+    self.raopLancadoEm = nil;
+    double pausa = (lancado && -lancado.timeIntervalSinceNow > 60.0) ? 0.0 : 1.0;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(pausa * NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
         [weakSelf startStreaming];
     });
@@ -1670,6 +1679,7 @@ static const double   kRaopClockSilencioMaximo = 5.0;  // segundos sem linha = p
     // Launch the RAOP task
     @try {
         [self.raopTask launch];
+        self.raopLancadoEm = [NSDate date];
         ZPEscreverNoDiarioDoRaopPlay([NSString stringWithFormat:@"raop_play (pid %d) lançado para %@:%@ [%@], latência %ld tramas.",
             self.raopTask.processIdentifier, self.ipAddress, self.port, self.identificador, (long)self.latency]);
     } @catch (NSException *exception) {
