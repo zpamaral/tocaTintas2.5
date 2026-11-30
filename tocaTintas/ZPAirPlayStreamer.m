@@ -984,6 +984,17 @@ static void sendCommandWithInfo(NSDictionary *info, NSString *command) {
 
     NSDictionary *info = runPythonScriptAndParseJSON(deviceIP);
     if (!info) {
+        // Uma compilação nova tem outro UUID no executável, e o macOS recusa o
+        // seu primeiro acesso à rede local mesmo com a permissão dada: o
+        // nehelper diz «allowed by preference … but received prompt. Clearing
+        // cached UUIDs» e corrige a cache em milissegundos (visto a 2026-11-30,
+        // 19:44:23). Era por isso que o Apple TV só acordava à segunda
+        // tentativa depois de cada compilação. Uma segunda volta, um segundo
+        // depois, já passa. Estamos numa fila de fundo: a espera não prende nada.
+        [NSThread sleepForTimeInterval:1.0];
+        info = runPythonScriptAndParseJSON(deviceIP);
+    }
+    if (!info) {
         #ifdef DEBUG
         NSLog(@"[Wake-up] Python helper failed to provide connection info");
         #endif
