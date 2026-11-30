@@ -218,7 +218,11 @@ static NSPasteboardType const ZPTipoDaLinha = @"JPSdA.tocaTintas.linha-da-fila";
             [texto.centerYAnchor constraintEqualToAnchor:celula.centerYAnchor],
         ]];
     }
-    celula.textField.stringValue = campos[campo] ?: @"";
+    // As faixas do Música (chave «musica:<pid>») levam o «♫» à frente do
+    // título, como na caixa das músicas; só à vista, para não mexer na ordenação.
+    NSString *texto = campos[campo] ?: @"";
+    if (campo == ZPCampoTitulo && [campos[ZPCampoChave] hasPrefix:@"musica:"]) texto = [@"♫ " stringByAppendingString:texto];
+    celula.textField.stringValue = texto;
     // Uma faixa desmarcada fica à vista, apagada.
     celula.textField.textColor = marcada ? NSColor.labelColor : NSColor.tertiaryLabelColor;
     celula.toolTip = campos[campo];
