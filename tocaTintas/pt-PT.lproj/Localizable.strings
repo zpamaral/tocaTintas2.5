@@ -330,5 +330,6 @@
 "cd_col_date" = "Data";
 "cd_col_label" = "Editora";
 "cd_col_catno" = "N.º de catálogo";
+"cd_col_barcode" = "Código de barras";
 "cd_col_format" = "Formato";
 "cd_loss" = "Extracção";

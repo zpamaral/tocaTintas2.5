@@ -2531,6 +2531,8 @@ NSString *ZPProcessarCDAgora(NSURL *pastaDosWAV, NSDictionary *disco, NSDictiona
            ZPOuNada(edicao[@"date"]) ? [@", " stringByAppendingString:edicao[@"date"]] : @"",
            editora ? [@", " stringByAppendingString:editora] : @"", catalogo ? [@" " stringByAppendingString:catalogo] : @"",
            posicao, discos]
+        : disco[@"edicaoSemResposta"]
+        ? [NSString stringWithFormat:@"Edição: %@, escolhida, mas o MusicBrainz não a deu; nomes por pôr.", disco[@"edicaoSemResposta"]]
         : @"Edição: nenhuma (o MusicBrainz não conhece o disco, ou não se escolheu); nomes por pôr."];
     [rel addObject:[NSString stringWithFormat:@"Catálogo da Apple: %@.", albumDoCatalogo
                     ? [NSString stringWithFormat:@"%@ (loja %@), género %@", albumDoCatalogo[@"collectionId"], albumDoCatalogo[@"loja"], genero ?: @"nenhum"]

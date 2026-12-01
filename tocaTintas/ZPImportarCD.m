@@ -213,12 +213,13 @@ static NSTextField *ZPRotulo(CGFloat tamanho, BOOL negrito) {
 
     NSTableView *t = [[NSTableView alloc] initWithFrame:NSZeroRect];
     NSArray<NSArray *> *colunas = @[
-        @[@"titulo",   NSLocalizedString(@"cd_col_title", @"Título"), @150],
+        @[@"titulo",   NSLocalizedString(@"cd_col_title", @"Título"), @140],
         @[@"pais",     NSLocalizedString(@"cd_col_country", @"País"), @40],
         @[@"data",     NSLocalizedString(@"cd_col_date", @"Data"), @78],
-        @[@"editora",  NSLocalizedString(@"cd_col_label", @"Editora"), @110],
-        @[@"catalogo", NSLocalizedString(@"cd_col_catno", @"N.º de catálogo"), @100],
-        @[@"formato",  NSLocalizedString(@"cd_col_format", @"Formato"), @70],
+        @[@"editora",  NSLocalizedString(@"cd_col_label", @"Editora"), @100],
+        @[@"catalogo", NSLocalizedString(@"cd_col_catno", @"N.º de catálogo"), @90],
+        @[@"barras",   NSLocalizedString(@"cd_col_barcode", @"Código de barras"), @104],
+        @[@"formato",  NSLocalizedString(@"cd_col_format", @"Formato"), @56],
     ];
     for (NSArray *c in colunas) {
         NSTableColumn *col = [[NSTableColumn alloc] initWithIdentifier:c[0]];
@@ -253,7 +254,9 @@ static NSTextField *ZPRotulo(CGFloat tamanho, BOOL negrito) {
 
 // Pequena enquanto extrai; maior, com a lista e a capa, enquanto se escolhe.
 - (void)disporComTabela:(BOOL)comTabela {
-    const CGFloat largura = 600, altura = comTabela ? 436 : 166, m = 20;
+    // Mais larga com a lista, para caberem as colunas (o código de barras é o
+    // que distingue edições com o mesmo catálogo e a mesma data).
+    const CGFloat largura = comTabela ? 820 : 600, altura = comTabela ? 436 : 166, m = 20;
     NSRect antes = self.window.frame;
     NSRect novo = [self.window frameRectForContentRect:NSMakeRect(0, 0, largura, altura)];
     novo.origin = NSMakePoint(NSMinX(antes), NSMaxY(antes) - NSHeight(novo));   // o topo fica onde estava
@@ -581,11 +584,18 @@ static NSTextField *ZPRotulo(CGFloat tamanho, BOOL negrito) {
     if ([coluna isEqualToString:@"pais"]) return ZPValor(e[@"country"]) ?: @"";
     if ([coluna isEqualToString:@"data"]) return ZPValor(e[@"date"]) ?: @"";
     if ([coluna isEqualToString:@"formato"]) return e[@"_formato"] ?: @"";
-    NSArray *editoras = ZPValor(e[@"label-info"]);
-    NSDictionary *primeira = editoras.count ? editoras[0] : nil;
-    if ([coluna isEqualToString:@"editora"]) return ZPValor(ZPValor(primeira[@"label"])[@"name"]) ?: @"";
-    if ([coluna isEqualToString:@"catalogo"]) return ZPValor(primeira[@"catalog-number"]) ?: @"";
-    return @"";
+    if ([coluna isEqualToString:@"barras"]) return ZPValor(e[@"barcode"]) ?: @"";
+    // Todas as editoras e números de catálogo, sem repetir (uma edição pode ter
+    // a marca do artista e a editora, como Music70 e Warp).
+    NSMutableOrderedSet<NSString *> *nomes = [NSMutableOrderedSet orderedSet];
+    BOOL editora = [coluna isEqualToString:@"editora"];
+    if (!editora && ![coluna isEqualToString:@"catalogo"]) return @"";
+    for (NSDictionary *li in ZPValor(e[@"label-info"]) ?: @[]) {
+        if (![li isKindOfClass:[NSDictionary class]]) continue;
+        NSString *v = editora ? ZPValor(ZPValor(li[@"label"])[@"name"]) : ZPValor(li[@"catalog-number"]);
+        if ([v isKindOfClass:[NSString class]] && v.length) [nomes addObject:v];
+    }
+    return [nomes.array componentsJoinedByString:@", "];
 }
 
 - (NSInteger)numberOfRowsInTableView:(NSTableView *)t {
@@ -659,12 +669,23 @@ static NSTextField *ZPRotulo(CGFloat tamanho, BOOL negrito) {
     __weak typeof(self) fraco = self;
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
         // A edição inteira: as gravações, os ISRC, as editoras e o grupo.
+        // O MusicBrainz responde muitas vezes 503 quando está ocupado: até
+        // seis tentativas, com esperas de 2, 4, 8, 16 e 30 s. Sem resposta,
+        // o relatório diz qual era a edição, para se pôr os nomes à mão.
         NSDictionary *edicao = nil;
         if (escolhida[@"id"]) {
-            edicao = ZPJSON(ZPPedirAoMusicBrainz([NSURL URLWithString:[NSString stringWithFormat:
-                     @"https://musicbrainz.org/ws/2/release/%@?inc=recordings+isrcs+labels+release-groups+artist-credits+discids&fmt=json",
-                     escolhida[@"id"]]], NULL));
-            if (![edicao isKindOfClass:[NSDictionary class]]) edicao = nil;
+            NSURL *url = [NSURL URLWithString:[NSString stringWithFormat:
+                          @"https://musicbrainz.org/ws/2/release/%@?inc=recordings+isrcs+labels+release-groups+artist-credits+discids&fmt=json",
+                          escolhida[@"id"]]];
+            const double esperas[] = { 0, 2, 4, 8, 16, 30 };
+            NSInteger codigo = 0;
+            for (int t = 0; t < 6 && !edicao && codigo != 404; ++t) {
+                if (esperas[t] > 0) [NSThread sleepForTimeInterval:esperas[t]];
+                id r = ZPJSON(ZPPedirAoMusicBrainz(url, &codigo));
+                if ([r isKindOfClass:[NSDictionary class]]) edicao = r;
+            }
+            if (!edicao) disco[@"edicaoSemResposta"] = [NSString stringWithFormat:@"%@ (%@ — %@)", escolhida[@"id"],
+                                                         ZPCredito(escolhida[@"artist-credit"]), ZPValor(escolhida[@"title"]) ?: @""];
         }
         ZPProcessarCD(pasta, disco, edicao, ^(NSArray<NSURL *> *pastas, NSString *relatorio) {
             if (fraco.geracao == geracao) [fraco processamentoAcabou:pastas relatorio:relatorio];

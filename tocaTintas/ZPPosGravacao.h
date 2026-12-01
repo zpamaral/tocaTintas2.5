@@ -61,7 +61,8 @@ void ZPProcessarGravacao(NSURL *wav, void (^concluido)(NSArray<NSURL *> *pastas,
 /// «numeros», «leadout», «cddb», «discid», «suporte» (o disco na edição),
 /// «leitor» (o modelo, para lembrar o desvio), «extraccao» (uma linha para o
 /// relatório) e, se a extracção perdeu alguma coisa, «perda» (vai para o
-/// resumo). Sem `edicao`, os nomes ficam por pôr. O relatório vai para a pasta
+/// resumo). Sem `edicao`, os nomes ficam por pôr; «edicaoSemResposta» diz qual
+/// se escolheu, quando o MusicBrainz não a deu. O relatório vai para a pasta
 /// do disco como «Processamento.txt». Síncrona: nunca no thread principal.
 NSString *ZPProcessarCDAgora(NSURL *pastaDosWAV, NSDictionary *disco, NSDictionary *edicao, NSURL *raiz,
                              NSArray<NSURL *> **pastas);
