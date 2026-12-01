@@ -855,7 +855,8 @@ static void ZPSomasDaFaixaAR(const ZPGravacao *g, const ZPCorreccao *cs, int nc,
 
 // A soma v2 da faixa a começar em a: a mesma regra das pontas, mas cada
 // produto de 64 bits entra com as duas metades. Não é linear, por isso não
-// desliza: calcula-se só onde a v1 já encontrou a faixa. A base guarda as duas
+// desliza: calcula-se onde a v1 já encontrou a faixa, ou nas candidatas de
+// ZPProcurarPelaV2. A base guarda as duas
 // versões em conjuntos separados (no Geogaddi, a prensagem mais comum tinha
 // 163 cópias na v1 e 189 na v2).
 static uint32_t ZPSomaV2DaFaixaAR(const ZPGravacao *g, const ZPCorreccao *cs, int nc, long long a, long long W, BOOL primeira, BOOL ultima) {
@@ -875,6 +876,72 @@ static uint32_t ZPSomaV2DaFaixaAR(const ZPGravacao *g, const ZPCorreccao *cs, in
     }
     free(x);
     return soma;
+}
+
+// A soma v2 de uma faixa de W tramas a começar em x[a], sobre palavras já em
+// memória (a mesma conta de ZPSomaV2DaFaixaAR).
+static uint32_t ZPSomaV2DasPalavras(const uint32_t *x, long long a, long long W, BOOL primeira, BOOL ultima) {
+    const long long de = primeira ? 5 * kZPSectorAR - 1 : 1, ate = ultima ? W - 5 * kZPSectorAR : W;
+    uint32_t soma = 0;
+    for (long long i = 0; i < W; ++i) {
+        long long mult = i + 1;
+        if (mult < de || mult > ate) continue;
+        uint64_t produto = (uint64_t)x[a + i] * (uint64_t)mult;
+        soma += (uint32_t)produto + (uint32_t)(produto >> 32);
+    }
+    return soma;
+}
+
+// Σ_{j=1}^{L} j·x[a+s+j−1] exacta, sem módulo, para s = 0…n−1 (a mesma
+// janela deslizante da v1, em 128 bits). Lê até x[a+n+L−1].
+static void ZPSomasExactasDasPalavras(const uint32_t *x, long long a, long long L, long long n, unsigned __int128 *saida) {
+    if (L <= 0) { memset(saida, 0, (size_t)n * sizeof(unsigned __int128)); return; }
+    unsigned __int128 C = 0;
+    uint64_t S = 0;
+    for (long long j = 0; j < L; ++j) { C += (unsigned __int128)(uint64_t)(j + 1) * x[a + j]; S += x[a + j]; }
+    for (long long s = 0; s < n; ++s) {
+        saida[s] = C;
+        C = C - S + (unsigned __int128)(uint64_t)L * x[a + s + L];
+        S = S - x[a + s] + x[a + s + L];
+    }
+}
+
+// A procura pela v2 de uma faixa de W tramas a começar em x[a + s], s = 0…n−1,
+// para os discos que a base só tem em v2. A v2 não desliza, mas quase se tira
+// da soma exacta T = Σ m·x (que desliza): com N parcelas,
+// T = 2^32·(v2 − v1) + R, com R a soma das metades de baixo, 0 ≤ R < N·2^32.
+// Logo, para uma soma s2 da base, ⌊T/2^32⌋ − (s2 − v1) tem de cair em [0, N)
+// (módulo 2^32): passam umas dezenas de posições em dezenas de milhares (no
+// Vini Reilly, 47 a 85 em 44 101), e só nessas se faz a conta inteira.
+// `achou` recebe cada posição em que a v2 bate, com a confiança.
+static void ZPProcurarPelaV2(const uint32_t *x, long long a, long long W, BOOL primeira, BOOL ultima, long long n,
+                             NSDictionary<NSNumber *, NSNumber *> *alvo, void (^achou)(long long s, long confianca)) {
+    const long long fim = ultima ? W - 5 * kZPSectorAR : W, de = primeira ? 5 * kZPSectorAR - 1 : 1;
+    const long long parcelas = fim - de + 1;
+    if (parcelas <= 0 || !alvo.count) return;
+    unsigned __int128 *T = malloc(sizeof(unsigned __int128) * (size_t)n);
+    ZPSomasExactasDasPalavras(x, a, fim, n, T);
+    if (primeira) {
+        unsigned __int128 *menos = malloc(sizeof(unsigned __int128) * (size_t)n);
+        ZPSomasExactasDasPalavras(x, a, 5 * kZPSectorAR - 2, n, menos);
+        for (long long s = 0; s < n; ++s) T[s] -= menos[s];
+        free(menos);
+    }
+    NSArray<NSNumber *> *chaves = alvo.allKeys;
+    const NSUInteger nc = chaves.count;
+    uint32_t *somas = malloc(sizeof(uint32_t) * nc);
+    for (NSUInteger i = 0; i < nc; ++i) somas[i] = chaves[i].unsignedIntValue;
+    for (long long s = 0; s < n; ++s) {
+        const uint32_t v1 = (uint32_t)T[s], alto = (uint32_t)(T[s] >> 32);
+        for (NSUInteger i = 0; i < nc; ++i) {
+            if ((uint64_t)(uint32_t)(alto - (somas[i] - v1)) >= (uint64_t)parcelas) continue;
+            NSNumber *conf = alvo[@(ZPSomaV2DasPalavras(x, a + s, W, primeira, ultima))];
+            if (conf) achou(s, conf.longValue);
+            break;
+        }
+    }
+    free(somas);
+    free(T);
 }
 
 static int ZPSomaDosDigitos(long v) { int s = 0; for (; v > 0; v /= 10) s += v % 10; return s; }
@@ -1010,6 +1077,29 @@ static NSString *ZPAlinharPeloAccurateRip(const ZPGravacao *g, const ZPCorreccao
         for (NSString *c in daqui) peso[c] = @([peso[c] longValue] + daqui[c].longValue);
     }
     free(somas);
+    // Nenhuma v1 bateu: o disco pode estar na base só em v2. A mesma procura,
+    // faixa a faixa e TOC a TOC, pelas candidatas de ZPProcurarPelaV2.
+    const BOOL porV2 = !peso.count;
+    for (NSUInteger i = 0; porV2 && i < faixas.count; ++i) {
+        NSMutableDictionary<NSString *, NSNumber *> *daqui = achados[i];
+        long k = numeros[i].longValue;
+        long long a = [faixas[i][@"inicio"] longLongValue] - M;
+        for (NSDictionary *t in tocs[discos[i]]) {
+            if (k < 1 || k > (long)[t[@"offsets"] count]) continue;
+            long long W = 0, noTOC = posicaoNoTOC(t, k, &W);
+            NSDictionary<NSNumber *, NSNumber *> *alvo = t[@"somas"][k-1];
+            if (!alvo.count || a < 0 || a + W + 2 * M + 1 > g->n) continue;
+            uint32_t *x = malloc(sizeof(uint32_t) * (size_t)(W + 2 * M + 1));
+            ZPPalavrasAR(g, cs, nc, a, W + 2 * M + 1, x);
+            const NSUInteger indice = [todosOsTOC indexOfObjectIdenticalTo:t];
+            ZPProcurarPelaV2(x, 0, W, k == 1, k == (long)[t[@"offsets"] count], 2 * M + 1, alvo, ^(long long s, long conf) {
+                NSString *chave = [NSString stringWithFormat:@"%lu:%lld", (unsigned long)indice, a + s - noTOC];
+                if (conf > [daqui[chave] longValue]) daqui[chave] = @(conf);
+            });
+            free(x);
+        }
+        for (NSString *c in daqui) peso[c] = @([peso[c] longValue] + daqui[c].longValue);
+    }
     NSString *melhor = nil;
     for (NSString *c in peso) if (!melhor || peso[c].longValue > peso[melhor].longValue) melhor = c;
     if (!melhor) {
@@ -1040,13 +1130,17 @@ static NSString *ZPAlinharPeloAccurateRip(const ZPGravacao *g, const ZPCorreccao
         BOOL muda = [f[@"silencio"] boolValue];
         if (c) {
             NSDictionary<NSNumber *, NSNumber *> *alvo = t[@"somas"][k-1];
-            long v2 = [alvo[@(ZPSomaV2DaFaixaAR(g, cs, nc, inicio, W, k == 1, k == (long)[t[@"offsets"] count]))] longValue];
+            // Achada pela v1, confirma-se a v2 ali; achada pela v2, daqui[c] já é a confiança dela.
+            long v2 = porV2 ? daqui[c].longValue
+                            : [alvo[@(ZPSomaV2DaFaixaAR(g, cs, nc, inicio, W, k == 1, k == (long)[t[@"offsets"] count]))] longValue];
             f[@"ar"] = @(MAX(daqui[c].longValue, v2));
             confianca = MAX(confianca, MAX(daqui[c].longValue, v2));
             [desvios addObject:@((inicio - antes) * 1000.0 / g->taxa)];
             ++verificadas;
-            f[@"como"] = [NSString stringWithFormat:@"AccurateRip, confiança %@ na v1%@ (%+.0f ms do corte de antes)", daqui[c],
-                          v2 ? [NSString stringWithFormat:@" e %ld na v2", v2] : @"", (inicio - antes) * 1000.0 / g->taxa];
+            f[@"como"] = porV2 ? [NSString stringWithFormat:@"AccurateRip, confiança %ld só na v2 (%+.0f ms do corte de antes)",
+                                  v2, (inicio - antes) * 1000.0 / g->taxa]
+                               : [NSString stringWithFormat:@"AccurateRip, confiança %@ na v1%@ (%+.0f ms do corte de antes)", daqui[c],
+                                  v2 ? [NSString stringWithFormat:@" e %ld na v2", v2] : @"", (inicio - antes) * 1000.0 / g->taxa];
         } else {
             f[@"ar"] = @0;
             if (muda) ++mudas; else ++semVerificar;
@@ -1970,19 +2064,6 @@ static void ZPSomasDaFaixaARDasPalavras(const uint32_t *x, long long a, long lon
     free(menos);
 }
 
-// A soma v2 de uma faixa de W tramas a começar em a (ver ZPSomaV2DaFaixaAR).
-static uint32_t ZPSomaV2DasPalavras(const uint32_t *x, long long a, long long W, BOOL primeira, BOOL ultima) {
-    const long long de = primeira ? 5 * kZPSectorAR - 1 : 1, ate = ultima ? W - 5 * kZPSectorAR : W;
-    uint32_t soma = 0;
-    for (long long i = 0; i < W; ++i) {
-        long long mult = i + 1;
-        if (mult < de || mult > ate) continue;
-        uint64_t produto = (uint64_t)x[a + i] * (uint64_t)mult;
-        soma += (uint32_t)produto + (uint32_t)(produto >> 32);
-    }
-    return soma;
-}
-
 // O áudio de um WAV de 16 bits, 44,1 kHz e dois canais, como o riporinador o
 // escreve: as tramas são palavras de 32 bits com o esquerdo em baixo (a ordem
 // do WAV é a do AccurateRip). Mapeado, sem cópia. nil se não for esse formato.
@@ -2098,6 +2179,23 @@ NSString *ZPProcessarCDAgora(NSURL *pastaDosWAV, NSDictionary *disco, NSDictiona
     NSDictionary *guardados = [[NSUserDefaults standardUserDefaults] dictionaryForKey:@"ZPDesvioDosLeitoresCD"] ?: @{};
     NSNumber *melhor = nil;
     for (NSNumber *o in peso) if (!melhor || peso[o].longValue > peso[melhor].longValue) melhor = o;
+    // Sem nenhuma v1 a bater: o disco pode ter só somas v2 na base (as
+    // extracções mais recentes só mandam essas). A mesma procura, faixa a
+    // faixa, pelas candidatas de ZPProcurarPelaV2.
+    for (NSUInteger k = 0; !melhor && somasAR && k < nf; ++k) {
+        NSDictionary<NSNumber *, NSNumber *> *alvo = somasAR[k];
+        if (!alvo.count || !audios[k].length) continue;
+        long long W = larguras[k];
+        uint32_t *x = malloc(sizeof(uint32_t) * (size_t)(W + 2 * kZPMargem));
+        ZPLerDoDisco(audios, palavras, tramas, inicios, nf, inicios[k] - kZPMargem, W + 2 * kZPMargem, x);
+        NSMutableDictionary<NSNumber *, NSNumber *> *daqui = [NSMutableDictionary dictionary];
+        ZPProcurarPelaV2(x, kZPMargem - M, W, k == 0, k + 1 == nf, janela, alvo, ^(long long s, long conf) {
+            if (conf > [daqui[@(s - M)] longValue]) daqui[@(s - M)] = @(conf);
+        });
+        for (NSNumber *o in daqui) peso[o] = @([peso[o] longValue] + daqui[o].longValue);
+        free(x);
+    }
+    if (!melhor) for (NSNumber *o in peso) if (!melhor || peso[o].longValue > peso[melhor].longValue) melhor = o;
     long long desvio = 0;
     NSString *deOnde;
     if (melhor) {
@@ -2322,7 +2420,9 @@ NSString *ZPProcessarCDAgora(NSURL *pastaDosWAV, NSDictionary *disco, NSDictiona
         NSString *verificacao = [f[@"silencio"] boolValue] ? @"silêncio digital, nada a verificar"
                               : !somasAR ? @"sem AccurateRip"
                               : !somasAR[k].count ? @"o AccurateRip não tem somas desta faixa"
-                              : (c1 || c2) ? [NSString stringWithFormat:@"AccurateRip, confiança %ld na v1 e %ld na v2", c1, c2]
+                              : (c1 && c2) ? [NSString stringWithFormat:@"AccurateRip, confiança %ld na v1 e %ld na v2", c1, c2]
+                              : c1 ? [NSString stringWithFormat:@"AccurateRip, confiança %ld na v1", c1]
+                              : c2 ? [NSString stringWithFormat:@"AccurateRip, confiança %ld só na v2", c2]
                               : @"NÃO coincide com o AccurateRip";
         NSString *ganhoDaFaixa = sonoridade > kZPSemSonoridade ? [NSString stringWithFormat:@"%+.2f dB", ganho] : @"sem ReplayGain de faixa";
         [linhas addObject:[NSString stringWithFormat:@"  %@  %@; %@; %@%@", caminho.lastPathComponent, ZPTempo(W, 44100.0),
