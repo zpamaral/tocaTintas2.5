@@ -179,6 +179,10 @@ static NSString *ZPCredito(NSArray *credito) {
     [self montar];
     [self disporComTabela:NO];
     [janela center];
+    // A posição fica lembrada como a das outras janelas; o tamanho não, que
+    // depende da fase: volta à pequena, com o topo onde ficou.
+    janela.frameAutosaveName = @"ZPProcessarCD";
+    [self disporComTabela:NO];
     return self;
 }
 
