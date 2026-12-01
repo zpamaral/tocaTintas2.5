@@ -333,3 +333,4 @@
 "cd_col_barcode" = "Código de barras";
 "cd_col_format" = "Formato";
 "cd_loss" = "Extracção";
+"accuraterip_partial_title" = "AccurateRip: extracção por confirmar";

@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>A base de dados da fonoteca — tocaTintas</title>
 <meta name="description" content="A base de dados indentifica três coisas: a música (uma gravação), o ficheiro (onde ela está agora, num dado formato) e o disco (o CD de onde veio). Uma dada música pode ter vários…">
-<meta name="keywords" content="Tabelas, Vistas, Quem escreve o quê, Exemplos, musicas, 37 675, ficheiros, 19 471, discos, 1 237, faixas_cd, 15 991, faixas_musica, 37 896, candidatas_musica, 5 098, audicoes, 992, assinaturas, 19 682, contagens, ficheiros_contagens, fonoteca, audicoes_locais, SQLite, base de dados, audições, UUID, FONOTECA_ID">
+<meta name="keywords" content="Tabelas, Vistas, Quem escreve o quê, Exemplos, musicas, 37 675, ficheiros, 19 471, discos, 1 237, faixas_cd, 15 991, faixas_musica, 37 896, candidatas_musica, 5 098, audicoes, 992, accuraterip, assinaturas, 19 682, contagens, ficheiros_contagens, fonoteca, audicoes_locais, SQLite, base de dados, audições, UUID, FONOTECA_ID">
 <meta name="robots" content="index, anchors">
 <link rel="stylesheet" href="estilo.css">
 </head>
@@ -37,6 +37,8 @@
 <p class="rotulo"><strong>audicoes</strong> (992)</p>
 <p>Uma linha por audição, com a música, a data e hora (ISO 8601, em UTC), a origem (<code>ficheiro</code>, <code>cd</code> ou <code>musica</code>) e o ficheiro, o disco ou a faixa do Música que tocou. Uma faixa do tocaTintas conta ao fim de 5 segundos de audição efectiva. Pausar e retomar não avançarão a contagem, nem avançar antes dos 5 segundos, e cada reprodução contará uma vez. As regras da aplicação Música estão em <a href="audicoes-do-musica.html"><strong>AUDIÇÕES DO MÚSICA</strong></a>.</p>
 
+<p class="rotulo"><strong>accuraterip</strong></p>
+<p>Uma linha por ficheiro FLAC verificado pelo AccurateRip, pelo MD5 do áudio (o de <strong>ficheiros</strong>): o CDDB e o TOC do disco, o número da faixa, o estado (<code>coincide</code>, <code>nao-coincide</code>, <code>silencio</code>, <code>sem-disco</code>, <code>sem-toc</code>, <code>sem-cddb</code>, <code>nao-cd</code>, <code>fora-do-toc</code>, <code>ilegivel</code> ou <code>sem-resultado</code>), o desvio em amostras, as confianças v1 e v2 e a data. Ver <a href="fonoteca.html"><strong>FONOTECA</strong></a>.</p>
 <p class="rotulo"><strong>assinaturas</strong> (19&nbsp;682)</p>
 <p>Uma linha por música e por modelo, com o vector de 512 números (em vírgula flutuante de 16 bits, 1024 octetos), o MD5 do áudio de que foi tirado e a data. O nome do modelo inclui a maneira de tirar os excertos (<code>larger_clap_music/3x10s</code>), para que as assinaturas de outro modelo ou de outro método nunca se misturem com estas. Ver <a href="estacao.html"><strong>ESTAÇÃO</strong></a>.</p>
 <a name="base-da-fonoteca-vistas"></a><h3 id="base-da-fonoteca-vistas">Vistas</h3>
@@ -58,7 +60,7 @@
 <li>a TOC e o disc ID de um disco conhecido só pelo CDDB, e o título, o artista e o álbum de uma faixa que não os tenha;</li>
 <li>as escolhas feitas na janela <strong>Ligar faixas do Música</strong>, e as audições das faixas do catálogo da Apple, pelo <code>fonoteca.py ouvir-musica</code>.</li>
 </ul>
-<p>O <strong>vectorizar</strong> escreve só na tabela <strong>assinaturas</strong>, que cria se não existir.</p>
+<p>O <strong>vectorizar</strong> escreve só na tabela <strong>assinaturas</strong>, e a verificação pelo AccurateRip só na <strong>accuraterip</strong>. Cada um cria a sua se não existir.</p>
 <p>Os campos da quarta alínea só se escrevem quando estão vazios. O que os os roteiros da fonoteca lá puseram automaticamente nunca será substituído.</p>
 <a name="base-da-fonoteca-exemplos"></a><h3 id="base-da-fonoteca-exemplos">Exemplos</h3>
 <pre><code>sqlite3 -readonly CDs/.fonoteca.sqlite \

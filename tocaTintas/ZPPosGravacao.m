@@ -13,6 +13,7 @@
 #import "ZPCatalogoDaApple.h"
 #import <AppKit/AppKit.h>
 #include <FLAC/metadata.h>
+#include <FLAC/stream_decoder.h>
 #include <FLAC/stream_encoder.h>
 #include <math.h>
 
@@ -2573,4 +2574,290 @@ void ZPProcessarCD(NSURL *pastaDosWAV, NSDictionary *disco, NSDictionary *edicao
             }
         }
     });
+}
+
+#pragma mark - Verificação da fonoteca pelo AccurateRip
+
+// Um FLAC de 16 bits, 44,1 kHz e estéreo como palavras do AccurateRip, até
+// `maximo` tramas (o descodificador pára aí: o princípio da faixa seguinte lê-se
+// sem a descodificar toda).
+typedef struct { uint32_t *x; long long n, cap, maximo; BOOL mau; } ZPLeituraDoFLAC;
+
+static FLAC__StreamDecoderWriteStatus ZPEscreverDoFLAC(const FLAC__StreamDecoder *d, const FLAC__Frame *f,
+                                                       const FLAC__int32 *const buf[], void *dados) {
+    ZPLeituraDoFLAC *l = dados;
+    if (f->header.channels != 2 || f->header.bits_per_sample != 16) { l->mau = YES; return FLAC__STREAM_DECODER_WRITE_STATUS_ABORT; }
+    long long m = MIN((long long)f->header.blocksize, l->maximo - l->n);
+    if (l->n + m > l->cap) {
+        l->cap = MAX(l->cap * 2, l->n + m);
+        l->x = realloc(l->x, sizeof(uint32_t) * (size_t)l->cap);
+    }
+    for (long long i = 0; i < m; ++i) {
+        l->x[l->n + i] = (uint32_t)(uint16_t)(int16_t)buf[0][i] | (uint32_t)(uint16_t)(int16_t)buf[1][i] << 16;
+    }
+    l->n += m;
+    return l->n >= l->maximo ? FLAC__STREAM_DECODER_WRITE_STATUS_ABORT : FLAC__STREAM_DECODER_WRITE_STATUS_CONTINUE;
+}
+
+static void ZPErroDoFLAC(const FLAC__StreamDecoder *d, FLAC__StreamDecoderErrorStatus e, void *dados) {
+    ((ZPLeituraDoFLAC *)dados)->mau = YES;
+}
+
+static uint32_t *ZPPalavrasDoFLAC(NSURL *url, long long esperadas, long long maximo, long long *n) {
+    *n = 0;
+    ZPLeituraDoFLAC l = { NULL, 0, MIN(MAX(esperadas, 4096LL), maximo), maximo, NO };
+    l.x = malloc(sizeof(uint32_t) * (size_t)l.cap);
+    FLAC__StreamDecoder *d = FLAC__stream_decoder_new();
+    BOOL ok = d && FLAC__stream_decoder_init_file(d, url.path.fileSystemRepresentation, ZPEscreverDoFLAC, NULL,
+                                                  ZPErroDoFLAC, &l) == FLAC__STREAM_DECODER_INIT_STATUS_OK;
+    if (ok) FLAC__stream_decoder_process_until_end_of_stream(d);
+    if (d) { FLAC__stream_decoder_finish(d); FLAC__stream_decoder_delete(d); }
+    if (!ok || l.mau) { free(l.x); return NULL; }
+    *n = l.n;
+    return l.x;
+}
+
+static long ZPCDDBDoTOC(NSArray<NSNumber *> *o, long fim) {
+    int digitos = 0;
+    for (NSNumber *x in o) digitos += ZPSomaDosDigitos(x.longValue / 75);
+    return (long)((uint32_t)(digitos % 255) << 24 | (uint32_t)(fim / 75 - o[0].longValue / 75) << 8 | (uint32_t)o.count);
+}
+
+// O TOC de um disco de que se têm as faixas inteiras, pela ordem: os
+// deslocamentos (com os 150) e o fim. As durações dão as diferenças; falta o
+// princípio. Primeiro o normal, a faixa 1 aos 150, que tem de dar o CDDB da
+// etiqueta (754 das 1173 pastas da fonoteca em 2026-12-01). Senão, o disc ID do
+// MusicBrainz, se o FLAC o tiver, ou a procura aproximada pelo TOC: serve o
+// disco que tiver as mesmas durações e dê o CDDB (quase sempre a faixa 1 começa
+// mais tarde, com um pregap que o abcde não guardou). nil se nada servir; em
+// `semResposta`, se o MusicBrainz não respondeu.
+static NSArray<NSNumber *> *ZPTOCDasDuracoes(NSArray<NSNumber *> *sectores, long cddb, NSString *discid, BOOL *semResposta) {
+    const NSUInteger n = sectores.count;
+    NSMutableArray<NSNumber *> *o = [NSMutableArray arrayWithObject:@150];
+    for (NSUInteger k = 0; k + 1 < n; ++k) [o addObject:@(o[k].longValue + sectores[k].longValue)];
+    long fim = o[n-1].longValue + sectores[n-1].longValue;
+    if (ZPCDDBDoTOC(o, fim) == cddb) return [o arrayByAddingObject:@(fim)];
+    // As mesmas durações, desde a faixa 1, e o CDDB.
+    NSArray<NSNumber *> *(^serve)(NSArray *, id) = ^NSArray<NSNumber *> *(NSArray *offs, id sectors) {
+        if (![offs isKindOfClass:[NSArray class]] || offs.count != n || ![sectors isKindOfClass:[NSNumber class]]) return nil;
+        for (NSUInteger k = 0; k < n; ++k) {
+            long seguinte = k + 1 < n ? [offs[k+1] longValue] : [sectors longValue];
+            if (seguinte - [offs[k] longValue] != sectores[k].longValue) return nil;
+        }
+        if (ZPCDDBDoTOC(offs, [sectors longValue]) != cddb) return nil;
+        return [offs arrayByAddingObject:sectors];
+    };
+    // Um pedido por segundo ao MusicBrainz, como ele pede.
+    static NSDate *ultimo = nil;
+    void (^esperarAVez)(void) = ^{
+        @synchronized ([NSNull null]) {
+            NSTimeInterval falta = ultimo ? 1.1 + ultimo.timeIntervalSinceNow : 0;
+            if (falta > 0) [NSThread sleepForTimeInterval:falta];
+            ultimo = [NSDate date];
+        }
+    };
+    BOOL respondeu = NO;
+    if (discid.length) {
+        esperarAVez();
+        NSDictionary *r = ZPPedirJSON(ZPEndereco([@"https://musicbrainz.org/ws/2/discid/" stringByAppendingString:discid],
+                                                 @{ @"fmt": @"json", @"cdstubs": @"no" }), &respondeu);
+        if (!respondeu) *semResposta = YES;
+        if ([r isKindOfClass:[NSDictionary class]]) {
+            NSArray *t = serve(r[@"offsets"], r[@"sectors"]);
+            if (t) return t;
+        }
+    }
+    NSMutableArray *partes = [NSMutableArray arrayWithObjects:@"1", @(n).stringValue, @(fim).stringValue, nil];
+    for (NSNumber *x in o) [partes addObject:x.stringValue];
+    esperarAVez();
+    NSDictionary *r = ZPPedirJSON(ZPEndereco(@"https://musicbrainz.org/ws/2/discid/-",
+                                             @{ @"toc": [partes componentsJoinedByString:@"+"], @"fmt": @"json",
+                                                @"cdstubs": @"no" }), &respondeu);   // os discos já vêm, com os TOC
+    if (!respondeu) { *semResposta = YES; return nil; }
+    for (NSDictionary *e in [r isKindOfClass:[NSDictionary class]] && [r[@"releases"] isKindOfClass:[NSArray class]] ? r[@"releases"] : @[]) {
+        for (NSDictionary *m in [e isKindOfClass:[NSDictionary class]] ? e[@"media"] : nil) {
+            for (NSDictionary *dc in [m isKindOfClass:[NSDictionary class]] ? m[@"discs"] : nil) {
+                if (![dc isKindOfClass:[NSDictionary class]]) continue;
+                NSArray *t = serve(dc[@"offsets"], dc[@"sectors"]);
+                if (t) return t;
+            }
+        }
+    }
+    return nil;
+}
+
+static NSDictionary<NSString *, NSString *> *ZPEtiquetasDoFLAC(NSURL *url) {
+    NSMutableDictionary<NSString *, NSString *> *e = [NSMutableDictionary dictionary];
+    FLAC__StreamMetadata *b = NULL;
+    if (!FLAC__metadata_get_tags(url.path.fileSystemRepresentation, &b) || !b) return e;
+    for (FLAC__uint32 i = 0; i < b->data.vorbis_comment.num_comments; ++i) {
+        FLAC__StreamMetadata_VorbisComment_Entry c = b->data.vorbis_comment.comments[i];
+        NSString *s = [[NSString alloc] initWithBytes:c.entry length:c.length encoding:NSUTF8StringEncoding];
+        NSRange igual = [s rangeOfString:@"="];
+        if (igual.location == NSNotFound) continue;
+        NSString *k = [s substringToIndex:igual.location].uppercaseString;
+        if (!e[k]) e[k] = [s substringFromIndex:NSMaxRange(igual)];
+    }
+    FLAC__metadata_object_delete(b);
+    return e;
+}
+
+NSArray<NSDictionary *> *ZPVerificarNoAccurateRip(NSArray<NSURL *> *flacs, NSArray<NSString *> **resumos, BOOL *respondeu) {
+    *respondeu = YES;
+    NSMutableArray<NSString *> *linhas = [NSMutableArray array];
+    if (resumos) *resumos = linhas;
+    NSMutableArray<NSDictionary *> *resultado = [NSMutableArray array];
+    // Cada ficheiro: o MD5 do áudio (o da base), o formato, a duração e as etiquetas.
+    NSMutableDictionary<NSString *, NSMutableArray<NSMutableDictionary *> *> *discos = [NSMutableDictionary dictionary];
+    for (NSURL *u in flacs) {
+        FLAC__StreamMetadata si;
+        if (!FLAC__metadata_get_streaminfo(u.path.fileSystemRepresentation, &si)) continue;
+        NSMutableString *md5 = [NSMutableString string];
+        for (int i = 0; i < 16; ++i) [md5 appendFormat:@"%02x", si.data.stream_info.md5sum[i]];
+        NSDictionary<NSString *, NSString *> *e = ZPEtiquetasDoFLAC(u);
+        NSMutableDictionary *f = [@{ @"url": u, @"md5": md5, @"tramas": @(si.data.stream_info.total_samples),
+                                     @"numero": @(e[@"TRACKNUMBER"].integerValue) } mutableCopy];
+        BOOL cdda = si.data.stream_info.sample_rate == 44100 && si.data.stream_info.bits_per_sample == 16
+                 && si.data.stream_info.channels == 2;
+        NSString *cddb = e[@"CDDB"].lowercaseString;
+        if (!cdda || cddb.length != 8 || e[@"APPLE_MUSICA"]) {
+            [resultado addObject:@{ @"md5": md5, @"estado": cdda && !e[@"APPLE_MUSICA"] ? @"sem-cddb" : @"nao-cd" }];
+            continue;
+        }
+        if (e[@"MUSICBRAINZ_DISCID"]) f[@"discid"] = e[@"MUSICBRAINZ_DISCID"];
+        if (!discos[cddb]) discos[cddb] = [NSMutableArray array];
+        [discos[cddb] addObject:f];
+    }
+    const long long M = kZPDesvioMaximoDoLeitor, janela = 2 * M + 1;
+    for (NSString *cddb in discos) {
+        NSMutableArray<NSMutableDictionary *> *fs = discos[cddb];
+        // A faixa «00» (o que estava antes da faixa 1) fica fora do TOC.
+        NSMutableArray<NSMutableDictionary *> *faixas = [NSMutableArray array];
+        for (NSMutableDictionary *f in fs) {
+            if ([f[@"numero"] integerValue] == 0) [resultado addObject:@{ @"md5": f[@"md5"], @"estado": @"fora-do-toc" }];
+            else [faixas addObject:f];
+        }
+        [faixas sortUsingDescriptors:@[[NSSortDescriptor sortDescriptorWithKey:@"numero" ascending:YES]]];
+        const NSUInteger nf = faixas.count;
+        void (^todas)(NSString *) = ^(NSString *estado) {
+            for (NSDictionary *f in faixas) [resultado addObject:@{ @"md5": f[@"md5"], @"cddb": cddb, @"faixa": f[@"numero"], @"estado": estado }];
+        };
+        NSString *nome = [[faixas.firstObject[@"url"] URLByDeletingLastPathComponent] path] ?: @"?";
+        // Faixas 1…N seguidas e em sectores inteiros; senão o TOC não se refaz.
+        NSMutableArray<NSNumber *> *sectores = [NSMutableArray array];
+        BOOL inteiro = nf > 0;
+        for (NSUInteger k = 0; k < nf && inteiro; ++k) {
+            long long t = [faixas[k][@"tramas"] longLongValue];
+            if ([faixas[k][@"numero"] integerValue] != (NSInteger)k + 1 || t <= 0 || t % kZPSectorAR) inteiro = NO;
+            else [sectores addObject:@(t / kZPSectorAR)];
+        }
+        if (!inteiro) {
+            todas(@"sem-toc");
+            [linhas addObject:[NSString stringWithFormat:@"%@ (CDDB %@): as faixas não são o disco inteiro, em sectores inteiros; sem TOC.", nome, cddb]];
+            continue;
+        }
+        unsigned long cddbNumero = strtoul(cddb.UTF8String, NULL, 16);
+        BOOL semResposta = NO;
+        NSArray<NSNumber *> *toc = ZPTOCDasDuracoes(sectores, (long)cddbNumero, faixas.firstObject[@"discid"], &semResposta);
+        if (!toc) {
+            if (semResposta) { *respondeu = NO; [linhas addObject:[NSString stringWithFormat:@"%@: o MusicBrainz não respondeu.", nome]]; continue; }
+            todas(@"sem-toc");
+            [linhas addObject:[NSString stringWithFormat:@"%@ (CDDB %@): nenhum TOC com estas durações dá o CDDB; sem TOC.", nome, cddb]];
+            continue;
+        }
+        NSArray<NSNumber *> *offsets = [toc subarrayWithRange:NSMakeRange(0, nf)];
+        long fim = toc.lastObject.longValue;
+        NSString *textoDoTOC = [toc componentsJoinedByString:@" "];
+        BOOL veio = YES;
+        NSArray<NSDictionary<NSNumber *, NSNumber *> *> *somasAR = ZPSomasNoAccurateRip(offsets, fim, &veio);
+        if (!veio) { *respondeu = NO; [linhas addObject:[NSString stringWithFormat:@"%@: o AccurateRip não respondeu.", nome]]; continue; }
+        if (!somasAR) {
+            for (NSDictionary *f in faixas)
+                [resultado addObject:@{ @"md5": f[@"md5"], @"cddb": cddb, @"toc": textoDoTOC, @"faixa": f[@"numero"], @"estado": @"sem-disco" }];
+            [linhas addObject:[NSString stringWithFormat:@"%@ (CDDB %@): o disco não está no AccurateRip.", nome, cddb]];
+            continue;
+        }
+        // Faixa a faixa, com as pontas das vizinhas (o desvio desliza para
+        // elas): por desvio, as confianças v1 e v2.
+        NSMutableArray<NSDictionary<NSNumber *, NSArray<NSNumber *> *> *> *porFaixa = [NSMutableArray array];
+        NSMutableArray<NSNumber *> *mudas = [NSMutableArray array];
+        NSMutableDictionary<NSNumber *, NSNumber *> *peso = [NSMutableDictionary dictionary];
+        NSMutableDictionary<NSNumber *, NSMutableIndexSet *> *faixasEm = [NSMutableDictionary dictionary];
+        uint32_t *cauda = calloc((size_t)kZPMargem, sizeof(uint32_t));   // o fim da faixa anterior (zeros antes da 1)
+        uint32_t *somas = malloc(sizeof(uint32_t) * (size_t)janela);
+        BOOL leu = YES;
+        for (NSUInteger k = 0; k < nf && leu; ++k) {
+            long long W = [sectores[k] longLongValue] * kZPSectorAR, n = 0, nSeguinte = 0;
+            uint32_t *faixa = ZPPalavrasDoFLAC(faixas[k][@"url"], W, W, &n);
+            uint32_t *cabeca = k + 1 < nf ? ZPPalavrasDoFLAC(faixas[k+1][@"url"], kZPMargem, kZPMargem, &nSeguinte) : NULL;
+            if (!faixa || n != W || (k + 1 < nf && (!cabeca || nSeguinte != kZPMargem))) {
+                free(faixa); free(cabeca); leu = NO; break;
+            }
+            uint32_t *x = calloc((size_t)(W + 2 * kZPMargem + 1), sizeof(uint32_t));
+            memcpy(x, cauda, sizeof(uint32_t) * (size_t)kZPMargem);
+            memcpy(x + kZPMargem, faixa, sizeof(uint32_t) * (size_t)W);
+            if (cabeca) memcpy(x + kZPMargem + W, cabeca, sizeof(uint32_t) * (size_t)kZPMargem);
+            memcpy(cauda, faixa + W - kZPMargem, sizeof(uint32_t) * (size_t)kZPMargem);
+            BOOL muda = YES;
+            for (long long i = 0; i < W && muda; ++i) if (faixa[i]) muda = NO;
+            free(faixa); free(cabeca);
+            [mudas addObject:@(muda)];
+            NSMutableDictionary<NSNumber *, NSArray<NSNumber *> *> *daqui = [NSMutableDictionary dictionary];
+            NSDictionary<NSNumber *, NSNumber *> *alvo = somasAR[k];
+            const BOOL primeira = k == 0, ultima = k + 1 == nf;
+            if (alvo.count && !muda) {
+                ZPSomasDaFaixaARDasPalavras(x, kZPMargem - M, W, primeira, ultima, janela, somas);
+                for (long long s = 0; s < janela; ++s) {
+                    NSNumber *c1 = alvo[@(somas[s])];
+                    if (!c1) continue;
+                    NSNumber *c2 = alvo[@(ZPSomaV2DasPalavras(x, kZPMargem + s - M, W, primeira, ultima))];
+                    daqui[@(s - M)] = @[ c1, c2 ?: @0 ];
+                }
+                if (!daqui.count) {
+                    ZPProcurarPelaV2(x, kZPMargem - M, W, primeira, ultima, janela, alvo, ^(long long s, long conf) {
+                        daqui[@(s - M)] = @[ @0, @(conf) ];
+                    });
+                }
+            }
+            free(x);
+            for (NSNumber *o in daqui) {
+                peso[o] = @([peso[o] longValue] + MAX([daqui[o][0] longValue], [daqui[o][1] longValue]));
+                if (!faixasEm[o]) faixasEm[o] = [NSMutableIndexSet indexSet];
+                [faixasEm[o] addIndex:k];
+            }
+            [porFaixa addObject:daqui];
+        }
+        free(cauda); free(somas);
+        if (!leu) {
+            todas(@"ilegivel");
+            [linhas addObject:[NSString stringWithFormat:@"%@ (CDDB %@): um FLAC não se leu inteiro.", nome, cddb]];
+            continue;
+        }
+        // O desvio: o que verifica mais faixas; no empate, o de mais confiança.
+        NSNumber *melhor = nil;
+        for (NSNumber *o in peso) {
+            NSUInteger a = faixasEm[o].count, b = melhor ? faixasEm[melhor].count : 0;
+            if (!melhor || a > b || (a == b && peso[o].longValue > peso[melhor].longValue)) melhor = o;
+        }
+        NSUInteger coincidem = 0, naoCoincidem = 0;
+        long confianca = 0;
+        for (NSUInteger k = 0; k < nf; ++k) {
+            NSArray<NSNumber *> *c = melhor ? porFaixa[k][melhor] : nil;
+            NSString *estado = [mudas[k] boolValue] ? @"silencio" : c ? @"coincide" : @"nao-coincide";
+            if (c) { ++coincidem; confianca = MAX(confianca, MAX(c[0].longValue, c[1].longValue)); }
+            else if (![mudas[k] boolValue]) ++naoCoincidem;
+            NSMutableDictionary *r = [@{ @"md5": faixas[k][@"md5"], @"cddb": cddb, @"toc": textoDoTOC, @"faixa": faixas[k][@"numero"],
+                                         @"estado": estado } mutableCopy];
+            if (melhor) r[@"desvio"] = melhor;
+            if (c) { r[@"v1"] = c[0]; r[@"v2"] = c[1]; }
+            [resultado addObject:r];
+        }
+        NSString *linha = [NSString stringWithFormat:@"%@ (CDDB %@): %lu de %lu faixas coincidem%@%@.", nome, cddb,
+                           (unsigned long)coincidem, (unsigned long)(coincidem + naoCoincidem),
+                           melhor ? [NSString stringWithFormat:@" a %+lld amostras", melhor.longLongValue] : @"",
+                           confianca ? [NSString stringWithFormat:@" (confiança até %ld)", confianca] : @""];
+        if (coincidem && naoCoincidem) linha = [@"❗ " stringByAppendingString:linha];
+        [linhas addObject:linha];
+    }
+    return resultado;
 }

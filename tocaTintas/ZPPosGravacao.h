@@ -71,3 +71,15 @@ NSString *ZPProcessarCDAgora(NSURL *pastaDosWAV, NSDictionary *disco, NSDictiona
 /// thread principal.
 void ZPProcessarCD(NSURL *pastaDosWAV, NSDictionary *disco, NSDictionary *edicao,
                    void (^concluido)(NSArray<NSURL *> *pastas, NSString *relatorio));
+
+/// A verificação pelo AccurateRip de FLAC já feitos (a fonoteca): os ficheiros
+/// agrupam-se pelo CDDB da etiqueta, um disco por grupo; o TOC refaz-se pelas
+/// durações (ou pelo MusicBrainz), e cada faixa desliza até ±2000 amostras,
+/// pela v1 e, sem ela, pela v2, como no ZPProcessarCD. Uma entrada por ficheiro:
+/// «md5» (o do áudio, como na base), «estado» (coincide, nao-coincide,
+/// silencio, sem-disco, sem-toc, sem-cddb, nao-cd, fora-do-toc, ilegivel) e, se
+/// houver, «cddb», «toc», «faixa», «desvio», «v1», «v2». Em `resumos`, uma
+/// linha por disco (com «❗» à frente quando só umas faixas coincidem). Com
+/// `respondeu` a NO, o MusicBrainz ou o AccurateRip não responderam, e esses
+/// discos não vêm no resultado. Síncrona e demorada: nunca no thread principal.
+NSArray<NSDictionary *> *ZPVerificarNoAccurateRip(NSArray<NSURL *> *flacs, NSArray<NSString *> **resumos, BOOL *respondeu);

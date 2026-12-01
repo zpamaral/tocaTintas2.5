@@ -67,6 +67,7 @@ SOFTWARE.
 #import "ZPOrigens.h"       // A janela «Origens»: as regras de origem das estações
 #import "ZPContagens.h"     // A janela «Contagens»: a vista audicoes_locais da fonoteca
 #import "ZPImportarCD.h"    // Reprodução ▸ Processar CD…: o riporinador e os FLAC
+#import "ZPPosGravacao.h"   // ZPVerificarNoAccurateRip, para a verificação da fonoteca
 #import "ZPLeitorEspacial.h"   // O leitor com áudio espacial, para a saída em Bluetooth
 
 #define NUM_BUFFERS 3  // Three is typically a good number for real-time audio playback
@@ -278,6 +279,9 @@ static WavpackStreamReader memoryReader = {
 @property (nonatomic, strong) NSTextField *playCountLabel;
 @property (nonatomic, strong) NSMutableDictionary<NSString *, NSNumber *> *trackPlayCounts;   // chave da música → reproduções
 @property (nonatomic, strong) NSMutableDictionary<NSString *, NSString *> *chavesDeContagem;   // caminho → chave da música (thread principal)
+// Audições de ficheiros da fonoteca ainda sem FONOTECA_ID: «caminho», «chave»
+// (a das etiquetas) e «quando». Esperam pelo registo (thread principal).
+@property (nonatomic, strong) NSMutableArray<NSDictionary *> *audicoesPorRegistar;
 @property (nonatomic, assign) sqlite3 *fonoteca;                  // CDs/.fonoteca.sqlite, ou NULL (só na filaDaFonoteca)
 @property (nonatomic, strong) dispatch_queue_t filaDaFonoteca;    // todo o acesso à base passa por aqui
 @property (nonatomic, copy) NSDictionary<NSString *, NSString *> *codecsDaFonoteca;   // caminho NFC → aac/alac (thread principal)
@@ -391,6 +395,7 @@ static WavpackStreamReader memoryReader = {
 @property (nonatomic, strong) NSTimer *relogioDaSincronizacao;
 // A verificação diária da fonoteca (fonoteca.py consistencia) — ver «Consistência da fonoteca».
 @property (nonatomic, strong) NSTask *consistenciaTask;
+@property (nonatomic) BOOL aVerificarNoAccurateRip;   // uma volta da verificação a decorrer
 @property (nonatomic, strong) ZPLigacoesDoMusicaWindowController *ligacoesDoMusica;
 @property (nonatomic, assign) BOOL isPlaylistModeActive; // Indicates if an M3U8 playlist is loaded
 // A estação (ver «Estação»): a lista que o vectorizar devolveu, enquanto for ela
@@ -4195,17 +4200,30 @@ static const NSTimeInterval kPlayCountThreshold = 5.0;
     // Conta na música, não no ficheiro. Normalmente a chave já se sabe: começou
     // a ser resolvida quando a faixa começou a tocar.
     NSURL *volumeDoCD = [self caminhoEhDoCD:trackPath] ? self.cdVolumeURL : nil;
+    NSDate *quando = [NSDate date];
     [self resolverChaveDeContagemPara:trackPath depois:^(NSString *chave) {
-        self.trackPlayCounts[chave] = @(self.trackPlayCounts[chave].integerValue + 1);
-
         // Uma música da fonoteca conta na base, uma linha por audição; as outras,
         // no contagens.json.
         NSString *uuid = ZPUUIDDaChave(chave);
+
+        // Um ficheiro dentro da fonoteca sem FONOTECA_ID está à espera do
+        // registo (um álbum acabado de lá pôr e logo tocado): a audição espera
+        // por ele, com a hora de agora, em vez de ir para o contagens.json. O
+        // «Gemini» do Tomorrow’s Harvest perdeu-se assim a 2026-12-01, tocado
+        // 6 s antes de o registo acabar (e o «Blue Bell Knoll» a 2026-11-08).
+        if (!uuid && !volumeDoCD && [self caminhoNaFonoteca:trackPath]) {
+            if (!self.audicoesPorRegistar) self.audicoesPorRegistar = [NSMutableArray array];
+            [self.audicoesPorRegistar addObject:@{ @"caminho": trackPath, @"chave": chave, @"quando": quando }];
+            [self refreshPlayCountLabel];
+            return;
+        }
+
+        self.trackPlayCounts[chave] = @(self.trackPlayCounts[chave].integerValue + 1);
         if (uuid) {
             dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
                 NSString *cddb = volumeDoCD ? ZPIdentificadorFreedbDoCD(volumeDoCD, NULL) : nil;
                 if (![self registarAudicaoNaFonoteca:uuid doCD:volumeDoCD != nil cddb:cddb
-                                             caminho:volumeDoCD ? nil : trackPath]) {
+                                             caminho:volumeDoCD ? nil : trackPath quando:nil]) {
                     NSLog(@"[Fonoteca] A audição de %@ não ficou registada.", trackPath);
                 }
             });
@@ -4403,6 +4421,9 @@ static const NSTimeInterval kPlayCountThreshold = 5.0;
             return;
         }
         NSNumber *playCount = self.trackPlayCounts[chave];
+        NSUInteger aEsperar = 0;
+        for (NSDictionary *a in self.audicoesPorRegistar) if ([a[@"caminho"] isEqualToString:trackPath]) ++aEsperar;
+        if (aEsperar) playCount = @(playCount.integerValue + (NSInteger)aEsperar);
 
         if (!playCount || playCount.integerValue <= 0) {
             [self.playCountLabel setStringValue:@""];
@@ -4544,7 +4565,10 @@ static NSDictionary *ZPExtraDaFaixaParaFonoteca(NSDictionary *disco, NSInteger n
 // tiver um só ficheiro, é esse: o que identifica é o UUID, não o caminho. Fora
 // da fonoteca, ou ainda por registar, fica NULL, e o fonoteca.py liga-a depois.
 - (BOOL)registarAudicaoNaFonoteca:(NSString *)uuid doCD:(BOOL)doCD cddb:(nullable NSString *)cddb
-                          caminho:(nullable NSString *)caminho {
+                          caminho:(nullable NSString *)caminho quando:(nullable NSDate *)quando {
+    // A hora, se vier (uma audição que esperou pelo registo); senão, agora.
+    NSString *hora = quando ? [NSISO8601DateFormatter stringFromDate:quando timeZone:[NSTimeZone timeZoneWithAbbreviation:@"UTC"]
+                                                       formatOptions:NSISO8601DateFormatWithInternetDateTime] : nil;
     NSString *caminhoNFC = caminho.stringByStandardizingPath.precomposedStringWithCanonicalMapping;
     __block BOOL ok = NO;
     dispatch_sync(self.filaDaFonoteca, ^{
@@ -4553,7 +4577,7 @@ static NSDictionary *ZPExtraDaFaixaParaFonoteca(NSDictionary *disco, NSInteger n
         if (!ZPFonotecaExecutar(db, "BEGIN IMMEDIATE", nil)) return;
         ok = ZPFonotecaExecutar(db, "INSERT OR IGNORE INTO musicas (id) VALUES (?1)", @[uuid])
           && ZPFonotecaExecutar(db, "INSERT INTO audicoes (musica, quando, origem, disco, ficheiro)"
-                                    " VALUES (?1, strftime('%Y-%m-%dT%H:%M:%SZ', 'now'), ?2,"
+                                    " VALUES (?1, COALESCE(?5, strftime('%Y-%m-%dT%H:%M:%SZ', 'now')), ?2,"
                                     " (SELECT fc.disco FROM faixas_cd fc JOIN discos d ON d.id = fc.disco"
                                     "  WHERE fc.musica = ?1 AND d.cddb = ?3 ORDER BY fc.disco LIMIT 1),"
                                     " CASE WHEN ?2 = 'ficheiro' THEN COALESCE("
@@ -4561,7 +4585,7 @@ static NSDictionary *ZPExtraDaFaixaParaFonoteca(NSDictionary *disco, NSInteger n
                                     "  (SELECT CASE WHEN COUNT(*) = 1 THEN MIN(f.id) END FROM ficheiros f"
                                     "   WHERE f.musica = ?1 AND f.caminho IS NOT NULL)) END)",
                                 @[uuid, doCD ? @"cd" : @"ficheiro", cddb ?: [NSNull null],
-                                  caminhoNFC ?: [NSNull null]]);
+                                  caminhoNFC ?: [NSNull null], hora ?: [NSNull null]]);
         ZPFonotecaExecutar(db, ok ? "COMMIT" : "ROLLBACK", nil);
     });
     return ok;
@@ -10916,6 +10940,42 @@ static NSFileHandle *ZPRegistoParaAcrescentar(NSString *caminho) {
     }
     // A faixa à vista, se era uma delas, mostra já a contagem da base.
     if (self.playCountTrackPath && !self.chavesDeContagem[self.playCountTrackPath]) [self refreshPlayCountLabel];
+    [self registarAudicoesQueEsperavamEm:prefixos];
+}
+
+// As audições que esperavam pelo registo destas pastas vão para a base, com a
+// hora em que contaram, se o ficheiro já tiver FONOTECA_ID; as outras continuam
+// à espera (ou vão para o contagens.json quando a app fechar).
+- (void)registarAudicoesQueEsperavamEm:(NSArray<NSString *> *)prefixos {
+    NSMutableArray<NSDictionary *> *estas = [NSMutableArray array];
+    for (NSDictionary *a in self.audicoesPorRegistar) {
+        NSString *c = [a[@"caminho"] precomposedStringWithCanonicalMapping];
+        for (NSString *prefixo in prefixos) if ([c hasPrefix:prefixo]) { [estas addObject:a]; break; }
+    }
+    if (!estas.count) return;
+    [self.audicoesPorRegistar removeObjectsInArray:estas];
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+        NSMutableArray<NSDictionary *> *ficam = [NSMutableArray array];
+        for (NSDictionary *a in estas) {
+            NSString *uuid = ZPUUIDDaChave(ZPChaveDeContagemDoFicheiro([NSURL fileURLWithPath:a[@"caminho"]], NULL));
+            if (!uuid || ![self registarAudicaoNaFonoteca:uuid doCD:NO cddb:nil caminho:a[@"caminho"] quando:a[@"quando"]]) {
+                [ficam addObject:a];
+            }
+        }
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [self.audicoesPorRegistar addObjectsFromArray:ficam];
+            // A contagem destas lê-se outra vez da base, já com a audição.
+            for (NSDictionary *a in estas) if (![ficam containsObject:a]) [self.chavesDeContagem removeObjectForKey:a[@"caminho"]];
+            if (self.playCountTrackPath) [self refreshPlayCountLabel];
+        });
+    });
+}
+
+// Dentro da pasta da fonoteca (a que o registo percorre)?
+- (BOOL)caminhoNaFonoteca:(NSString *)caminho {
+    NSString *raiz = [self loadSongsDirectoryPath].stringByStandardizingPath.precomposedStringWithCanonicalMapping;
+    if (raiz.length == 0) return NO;
+    return [caminho.stringByStandardizingPath.precomposedStringWithCanonicalMapping hasPrefix:[raiz stringByAppendingString:@"/"]];
 }
 
 - (void)correrRegistoNaFonoteca {
@@ -11059,12 +11119,14 @@ static NSString *const kZPAvisoDasLigacoes = @"LigacoesDoMusica";
                    dispatch_get_main_queue(), ^{
         [fraco sincronizarComOMusica];
         [fraco verificarConsistenciaSeForAltura];
+        [fraco verificarNoAccurateRip];
     });
     self.relogioDaSincronizacao = [NSTimer scheduledTimerWithTimeInterval:ZPIntervaloDaSincronizacao repeats:YES
                                                                     block:^(NSTimer *t) {
         if (!fraco) { [t invalidate]; return; }
         [fraco sincronizarComOMusica];
         [fraco verificarConsistenciaSeForAltura];
+        [fraco verificarNoAccurateRip];
     }];
 }
 
@@ -11203,6 +11265,126 @@ static NSString *const kZPConsistenciaEmKey = @"fonotecaConsistenciaEm";
                      ZPPrimeiroProblemaNoRegisto(log) ?: @"fonoteca.py consistencia",
                      log.stringByAbbreviatingWithTildeInPath];
     UNNotificationRequest *pedido = [UNNotificationRequest requestWithIdentifier:@"ConsistenciaDaFonoteca"
+                                                                         content:conteudo
+                                                                         trigger:nil];
+    [[UNUserNotificationCenter currentNotificationCenter] addNotificationRequest:pedido withCompletionHandler:nil];
+}
+
+#pragma mark - Verificação da fonoteca pelo AccurateRip
+
+// Em cada volta do relógio da sincronização (com o Música aberto ou não), até
+// cinco pastas da fonoteca ainda por verificar passam pelo AccurateRip
+// (ZPVerificarNoAccurateRip): uns 3 s cada, só a ler os FLAC. O resultado fica
+// na tabela accuraterip da base, uma linha por ficheiro, pelo MD5 do áudio (o
+// mesmo de ficheiros.md5_audio): a pasta pode mudar de nome sem se perder. Só
+// o tocaTintas escreve nela, e cria-a se não existir. Um disco que o
+// AccurateRip ainda não tem volta a tentar-se ao fim de 60 dias, um que não
+// coincide ao fim de 180; os outros não voltam (um ficheiro mudado tem outro
+// MD5 e entra de novo). Cada volta acrescenta ao accuraterip.log; avisa só
+// quando umas faixas de um disco coincidem e outras não, o que aponta para
+// uma extracção estragada. Sem rede, pára e fica para a volta seguinte.
+static const NSInteger ZPPastasPorVoltaNoAccurateRip = 5;
+
+- (void)verificarNoAccurateRip {
+    if (self.aVerificarNoAccurateRip || !self.filaDaFonoteca) return;
+    self.aVerificarNoAccurateRip = YES;
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+        NSMutableArray<NSString *> *pastas = [NSMutableArray array];
+        dispatch_sync(self.filaDaFonoteca, ^{
+            if (![self abrirFonoteca]) return;
+            sqlite3 *db = self.fonoteca;
+            ZPFonotecaExecutar(db, "CREATE TABLE IF NOT EXISTS accuraterip ("
+                                   " md5_audio     TEXT PRIMARY KEY,"   // o de ficheiros.md5_audio
+                                   " cddb          TEXT,"
+                                   " toc           TEXT,"               // os deslocamentos e o fim, como em discos.toc
+                                   " faixa         INTEGER,"
+                                   " estado        TEXT NOT NULL,"      // coincide, nao-coincide, silencio, sem-disco, sem-toc…
+                                   " desvio        INTEGER,"            // em amostras, o do disco todo
+                                   " confianca_v1  INTEGER,"
+                                   " confianca_v2  INTEGER,"
+                                   " verificado_em TEXT NOT NULL)", nil);
+            sqlite3_stmt *st = NULL;
+            if (ZPFonotecaPreparar(db, "SELECT DISTINCT rtrim(f.caminho, replace(f.caminho, '/', '')) AS pasta FROM ficheiros f"
+                                       " WHERE f.caminho IS NOT NULL AND f.formato = 'flac' AND NOT EXISTS ("
+                                       "  SELECT 1 FROM accuraterip a WHERE a.md5_audio = f.md5_audio"
+                                       "   AND NOT (a.estado = 'sem-disco' AND a.verificado_em < strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-60 days'))"
+                                       "   AND NOT (a.estado = 'nao-coincide' AND a.verificado_em < strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-180 days')))"
+                                       " ORDER BY pasta LIMIT ?1", @[@(ZPPastasPorVoltaNoAccurateRip)], &st)) {
+                while (sqlite3_step(st) == SQLITE_ROW) {
+                    const char *t = (const char *)sqlite3_column_text(st, 0);
+                    if (t) [pastas addObject:@(t)];
+                }
+            }
+            sqlite3_finalize(st);
+        });
+        NSFileManager *fm = [NSFileManager defaultManager];
+        NSString *caminhoDoLog = [[[fm URLsForDirectory:NSApplicationSupportDirectory inDomains:NSUserDomainMask].firstObject
+                                   URLByAppendingPathComponent:@"tocaTintas/accuraterip.log"] path];
+        NSMutableArray<NSString *> *log = [NSMutableArray array];
+        NSMutableArray<NSString *> *parciais = [NSMutableArray array];
+        for (NSString *pasta in pastas) {
+            NSMutableArray<NSURL *> *flacs = [NSMutableArray array];
+            for (NSURL *u in [fm contentsOfDirectoryAtURL:[NSURL fileURLWithPath:pasta isDirectory:YES]
+                               includingPropertiesForKeys:nil options:NSDirectoryEnumerationSkipsHiddenFiles error:NULL]) {
+                if ([u.pathExtension.lowercaseString isEqualToString:@"flac"]) [flacs addObject:u];
+            }
+            if (!flacs.count) continue;   // o disco está a dormir ou a pasta mudou: fica para depois
+            NSArray<NSString *> *resumos = nil;
+            BOOL respondeu = YES;
+            NSArray<NSDictionary *> *resultado = ZPVerificarNoAccurateRip(flacs, &resumos, &respondeu);
+            [log addObjectsFromArray:resumos];
+            for (NSString *l in resumos) if ([l hasPrefix:@"❗"]) [parciais addObject:l];
+            dispatch_sync(self.filaDaFonoteca, ^{
+                if (![self abrirFonoteca]) return;
+                sqlite3 *db = self.fonoteca;
+                if (!ZPFonotecaExecutar(db, "BEGIN IMMEDIATE", nil)) return;
+                id nulo = [NSNull null];
+                for (NSDictionary *r in resultado) {
+                    ZPFonotecaExecutar(db, "INSERT OR REPLACE INTO accuraterip (md5_audio, cddb, toc, faixa, estado, desvio,"
+                                           " confianca_v1, confianca_v2, verificado_em)"
+                                           " VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))",
+                                       @[r[@"md5"], r[@"cddb"] ?: nulo, r[@"toc"] ?: nulo, r[@"faixa"] ?: nulo, r[@"estado"],
+                                         r[@"desvio"] ?: nulo, r[@"v1"] ?: nulo, r[@"v2"] ?: nulo]);
+                }
+                // O que a base tem nesta pasta e não veio no resultado (um MD5 que
+                // já não é o do ficheiro, um FLAC que não se abriu) não volta a
+                // escolher a pasta em todas as voltas: fica «sem-resultado».
+                if (respondeu) {
+                    ZPFonotecaExecutar(db, "INSERT OR IGNORE INTO accuraterip (md5_audio, estado, verificado_em)"
+                                           " SELECT md5_audio, 'sem-resultado', strftime('%Y-%m-%dT%H:%M:%SZ', 'now') FROM ficheiros"
+                                           " WHERE formato = 'flac' AND substr(caminho, 1, length(?1)) = ?1"
+                                           " AND instr(substr(caminho, length(?1) + 1), '/') = 0", @[pasta]);
+                }
+                ZPFonotecaExecutar(db, "COMMIT", nil);
+            });
+            if (!respondeu) break;   // sem rede: o resto fica para a volta seguinte
+        }
+        if (log.count) {
+            NSFileHandle *f = ZPRegistoParaAcrescentar(caminhoDoLog);
+            NSString *texto = [NSString stringWithFormat:@"\n=== %@\n%@\n",
+                               [NSISO8601DateFormatter stringFromDate:[NSDate date] timeZone:[NSTimeZone localTimeZone]
+                                                        formatOptions:NSISO8601DateFormatWithInternetDateTime],
+                               [log componentsJoinedByString:@"\n"]];
+            [f writeData:[texto dataUsingEncoding:NSUTF8StringEncoding]];
+            [f closeFile];
+        }
+        dispatch_async(dispatch_get_main_queue(), ^{
+            self.aVerificarNoAccurateRip = NO;
+            for (NSString *l in parciais) [self avisarExtraccaoPorConfirmar:l log:caminhoDoLog];
+        });
+    });
+}
+
+- (void)avisarExtraccaoPorConfirmar:(NSString *)linha log:(NSString *)log {
+    NSString *raiz = [[self loadSongsDirectoryPath] stringByAppendingString:@"/"];
+    NSString *texto = [[linha stringByReplacingOccurrencesOfString:@"❗ " withString:@""]
+                       stringByReplacingOccurrencesOfString:raiz withString:@""];
+    UNMutableNotificationContent *conteudo = [[UNMutableNotificationContent alloc] init];
+    conteudo.sound = [UNNotificationSound defaultSound];   // se estiver ligado nos Ajustes do Sistema
+    conteudo.title = NSLocalizedString(@"accuraterip_partial_title", @"AccurateRip: extracção por confirmar");
+    conteudo.body = [NSString stringWithFormat:NSLocalizedString(@"fonoteca_register_body", @"%@ — ver %@"),
+                     texto, log.stringByAbbreviatingWithTildeInPath];
+    UNNotificationRequest *pedido = [UNNotificationRequest requestWithIdentifier:[@"AccurateRip " stringByAppendingString:texto]
                                                                          content:conteudo
                                                                          trigger:nil];
     [[UNUserNotificationCenter currentNotificationCenter] addNotificationRequest:pedido withCompletionHandler:nil];
@@ -12920,6 +13102,12 @@ didReceiveNotificationResponse:(UNNotificationResponse *)resposta
     [self stopBs2bIfRunning];
     [self teardownBs2bHeadphoneMonitoring];
     [self stopBs2bHeadphoneAutoStart];
+    // As que ainda esperavam pelo registo não se perdem: vão para o
+    // contagens.json, como antes.
+    for (NSDictionary *a in self.audicoesPorRegistar) {
+        self.trackPlayCounts[a[@"chave"]] = @(self.trackPlayCounts[a[@"chave"]].integerValue + 1);
+    }
+    [self.audicoesPorRegistar removeAllObjects];
     [self saveTrackPlayCounts];
     [self.airPlayManager stopDiscovery];
     [self.refinarTask terminate];

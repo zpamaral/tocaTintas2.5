@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Fonoteca — tocaTintas</title>
 <meta name="description" content="A pasta de música escolhe-se nas Preferências, no separador música. O tocaTintas percorrerá então todas as subpastas e encontrará os ficheiros de áudio nelas contidos.">
-<meta name="keywords" content="Registo automático, Verificação diária, pasta de música, registo, FSEvents, MD5, verificação, consistência, verificar_md5IV">
+<meta name="keywords" content="Registo automático, Verificação diária, Verificação pelo AccurateRip, pasta de música, registo, FSEvents, MD5, verificação, consistência, verificar_md5IV">
 <meta name="robots" content="index, anchors">
 <link rel="stylesheet" href="estilo.css">
 </head>
@@ -24,6 +24,16 @@
 <p>As MD5 do áudio guardam-se num único <code>.md5sum.txt</code>, na pasta da base (<code>CDs/</code>). O verificar_md5IV.sh refá-lo a partir da base de cada vez que corre, e apagará os <code>.md5sum.txt</code> antigos que encontre nas subpastas.</p>
 <a name="fonoteca-verificacao-diaria"></a><h3 id="fonoteca-verificacao-diaria">Verificação diária</h3>
 <p>Uma vez por dia, o tocaTintas corre o <code>fonoteca.py consistencia</code>, que só lê e não muda nada. Reconcilia a base de dados com a realidade: ficheiros de áudio na pasta de música que a base não tem, e faixas do Música que deviam estar ligadas à versão local do seu álbum e não estão. Se encontrar alguma coisa, aparecerá a notificação «Fonoteca: há contas por acertar», com o primeiro problema, e o resto fica em <code>sincronizar-musica.log</code>. Se estiver tudo certo, não diz nada. A verificação correrá mesmo com o Música fechado.</p>
+
+<a name="fonoteca-verificacao-pelo-accuraterip"></a><h3 id="fonoteca-verificacao-pelo-accuraterip">Verificação pelo AccurateRip</h3>
+<p>Em cada ciclo de 30 minutos, com o Música aberto ou fechado, o tocaTintas verifica até cinco pastas da fonoteca pelo <a href="https://www.accuraterip.com/">AccurateRip</a>, a mesma base que confirma as extracções do <strong>Processar CD…</strong>. Assim fica a saber-se, para cada CD extraído, incluindo os antigos do abcde, se a cópia é bit a bit a do disco. Os ficheiros só são lidos, nunca escritos. Cada pasta leva uns 3 segundos, e a fonoteca inteira fica verificada em menos de uma semana.</p>
+<ol>
+<li><strong>O disco.</strong> Os FLAC de 16 bits e 44,1&nbsp;kHz agrupam-se pelo CDDB da etiqueta. As gravações do Música (com <code>APPLE_MUSICA</code>) e os ficheiros de outros formatos ficam de fora.</li>
+<li><strong>O TOC.</strong> Refaz-se pelas durações das faixas, que nas extracções são sectores inteiros, com a faixa 1 aos 150, e tem de dar o CDDB da etiqueta. Quando não dá (a faixa 1 começa mais tarde, com um pregap que o abcde não guardou), pede-se ao MusicBrainz, pelo disc ID ou pela procura aproximada pelo TOC, o disco com as mesmas durações e o mesmo CDDB.</li>
+<li><strong>As somas.</strong> Cada faixa desliza até 2000 amostras para cada lado, com as pontas das vizinhas, pela v1 e, sem ela, pela v2. Fica o desvio que verifica mais faixas. Por isso, as extracções do abcde, que não corrigia o desvio do leitor, também se encontram.</li>
+</ol>
+<p>O resultado fica na tabela <strong>accuraterip</strong> da base, uma linha por ficheiro, e cada volta acrescenta uma linha por disco ao <code>accuraterip.log</code>. Um disco que o AccurateRip ainda não tem volta a tentar-se ao fim de 60 dias, e um que não coincide ao fim de 180. Um ficheiro mudado tem outro MD5 e é verificado de novo. Sem rede, a volta pára e o resto fica para a seguinte.</p>
+<p>Só há aviso quando umas faixas de um disco coincidem e outras não. A notificação «AccurateRip: extracção por confirmar» diz qual é o disco e quantas faixas coincidem, e no registo essa linha começa por «❗». Aponta para uma extracção estragada, ou para um disco com defeito, e vale a pena extrair o disco outra vez. Um disco em que nada coincide é quase sempre outra masterização, ou outra prensagem que a base ainda não tem, e não dá aviso.</p>
 </main>
 <nav class="percurso fim"><span><a href="capas.html">◂ Capas</a></span><span><a href="index.html">Temas</a></span><span><a href="base-da-fonoteca.html">A base de dados da fonoteca ▸</a></span></nav>
 </div>

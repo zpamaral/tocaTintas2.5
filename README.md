@@ -212,6 +212,18 @@ As MD5 do áudio guardam-se num único `.md5sum.txt`, na pasta da base (`CDs/`).
 
 Uma vez por dia, o tocaTintas corre o `fonoteca.py consistencia`, que só lê e não muda nada. Reconcilia a base de dados com a realidade: ficheiros de áudio na pasta de música que a base não tem, e faixas do Música que deviam estar ligadas à versão local do seu álbum e não estão. Se encontrar alguma coisa, aparecerá a notificação «Fonoteca: há contas por acertar», com o primeiro problema, e o resto fica em `sincronizar-musica.log`. Se estiver tudo certo, não diz nada. A verificação correrá mesmo com o Música fechado.
 
+### Verificação pelo AccurateRip
+
+Em cada ciclo de 30 minutos, com o Música aberto ou fechado, o tocaTintas verifica até cinco pastas da fonoteca pelo [AccurateRip](https://www.accuraterip.com/), a mesma base que confirma as extracções do **Processar CD…**. Assim fica a saber-se, para cada CD extraído, incluindo os antigos do abcde, se a cópia é bit a bit a do disco. Os ficheiros só são lidos, nunca escritos. Cada pasta leva uns 3 segundos, e a fonoteca inteira fica verificada em menos de uma semana.
+
+1. **O disco.** Os FLAC de 16 bits e 44,1 kHz agrupam-se pelo CDDB da etiqueta. As gravações do Música (com `APPLE_MUSICA`) e os ficheiros de outros formatos ficam de fora.
+2. **O TOC.** Refaz-se pelas durações das faixas, que nas extracções são sectores inteiros, com a faixa 1 aos 150, e tem de dar o CDDB da etiqueta. Quando não dá (a faixa 1 começa mais tarde, com um pregap que o abcde não guardou), pede-se ao MusicBrainz, pelo disc ID ou pela procura aproximada pelo TOC, o disco com as mesmas durações e o mesmo CDDB.
+3. **As somas.** Cada faixa desliza até 2000 amostras para cada lado, com as pontas das vizinhas, pela v1 e, sem ela, pela v2. Fica o desvio que verifica mais faixas. Por isso, as extracções do abcde, que não corrigia o desvio do leitor, também se encontram.
+
+O resultado fica na tabela **accuraterip** da base, uma linha por ficheiro, e cada volta acrescenta uma linha por disco ao `accuraterip.log`. Um disco que o AccurateRip ainda não tem volta a tentar-se ao fim de 60 dias, e um que não coincide ao fim de 180. Um ficheiro mudado tem outro MD5 e é verificado de novo. Sem rede, a volta pára e o resto fica para a seguinte.
+
+Só há aviso quando umas faixas de um disco coincidem e outras não. A notificação «AccurateRip: extracção por confirmar» diz qual é o disco e quantas faixas coincidem, e no registo essa linha começa por «❗». Aponta para uma extracção estragada, ou para um disco com defeito, e vale a pena extrair o disco outra vez. Um disco em que nada coincide é quase sempre outra masterização, ou outra prensagem que a base ainda não tem, e não dá aviso.
+
 <a id="base-da-fonoteca"></a>
 
 ## A base de dados da fonoteca
@@ -252,6 +264,10 @@ Para cada faixa pendente, as músicas a que pode corresponder, pela ordem de pre
 
 Uma linha por audição, com a música, a data e hora (ISO 8601, em UTC), a origem (`ficheiro`, `cd` ou `musica`) e o ficheiro, o disco ou a faixa do Música que tocou. Uma faixa do tocaTintas conta ao fim de 5 segundos de audição efectiva. Pausar e retomar não avançarão a contagem, nem avançar antes dos 5 segundos, e cada reprodução contará uma vez. As regras da aplicação Música estão em [**AUDIÇÕES DO MÚSICA**](#audicoes-do-musica).
 
+**accuraterip**
+
+Uma linha por ficheiro FLAC verificado pelo AccurateRip, pelo MD5 do áudio (o de **ficheiros**): o CDDB e o TOC do disco, o número da faixa, o estado (`coincide`, `nao-coincide`, `silencio`, `sem-disco`, `sem-toc`, `sem-cddb`, `nao-cd`, `fora-do-toc`, `ilegivel` ou `sem-resultado`), o desvio em amostras, as confianças v1 e v2 e a data. Ver [**FONOTECA**](#fonoteca).
+
 **assinaturas** (19 682)
 
 Uma linha por música e por modelo, com o vector de 512 números (em vírgula flutuante de 16 bits, 1024 octetos), o MD5 do áudio de que foi tirado e a data. O nome do modelo inclui a maneira de tirar os excertos (`larger_clap_music/3x10s`), para que as assinaturas de outro modelo ou de outro método nunca se misturem com estas. Ver [**ESTAÇÃO**](#estacao).
@@ -286,7 +302,7 @@ O **verificar_md5IV.sh** e o **fonoteca.py** são os curadores das músicas, dos
 - a TOC e o disc ID de um disco conhecido só pelo CDDB, e o título, o artista e o álbum de uma faixa que não os tenha;
 - as escolhas feitas na janela **Ligar faixas do Música**, e as audições das faixas do catálogo da Apple, pelo `fonoteca.py ouvir-musica`.
 
-O **vectorizar** escreve só na tabela **assinaturas**, que cria se não existir.
+O **vectorizar** escreve só na tabela **assinaturas**, e a verificação pelo AccurateRip só na **accuraterip**. Cada um cria a sua se não existir.
 
 Os campos da quarta alínea só se escrevem quando estão vazios. O que os os roteiros da fonoteca lá puseram automaticamente nunca será substituído.
 
@@ -891,13 +907,14 @@ Com os AirPods como saída, o som não passa pelo BlackHole, e o tocaTintas mand
 
 ## Notificações
 
-O tocaTintas publica seis notificações:
+O tocaTintas publica sete notificações:
 
 - a faixa que começou a tocar, com a capa anexada;
 - o fim de uma gravação, por exemplo no fim do álbum;
 - o fim do processamento de uma gravação, com o resumo. Clicar nesta mostra os FLAC no Finder;
 - um problema no registo automático na fonoteca;
 - contas por acertar na verificação diária da fonoteca;
+- um disco da fonoteca em que só umas faixas coincidem com o AccurateRip;
 - faixas do Música por ligar, quando o número de pendentes aumenta. Clicar nesta abre a janela **Ligar faixas do Música**.
 
 O macOS não mostra as notificações da aplicação que está à frente, a menos que esta o peça. O tocaTintas pede-o para todas, e por isso aparecem também com ele à frente, incluindo a da faixa a tocar.
@@ -967,6 +984,10 @@ As correcções AutoEQ, uma pasta por marca.
 **…/tocaTintas/frequencia.log**
 
 Uma linha por cada mudança de frequência do BlackHole que o tocaTintas faz ou tenta fazer, ao gravar, ao repor ou ao reabrir o AirPlay, com a data e o resultado. As desistências também ficam registadas.
+
+**…/tocaTintas/accuraterip.log**
+
+Uma linha por disco verificado pelo AccurateRip, em cada volta, com quantas faixas coincidem, o desvio e a confiança. As que pedem atenção começam por «❗».
 
 **…/tocaTintas/registar.log**
 
