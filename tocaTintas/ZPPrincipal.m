@@ -397,7 +397,13 @@ static WavpackStreamReader memoryReader = {
 @property (nonatomic, strong) NSArray<NSURL *> *estacaoCorrente;
 @property (nonatomic, copy) NSString *estacaoNome;
 @property (nonatomic, strong) NSURL *estacaoFicheiro;   // onde já foi guardada; nil enquanto não o for
-@property (nonatomic, copy) NSString *estacaoSemente;      // a semente dada ao vectorizar; nil se foi um excerto que já se apagou
+@property (nonatomic, copy) NSString *estacaoSemente;      // a semente dada ao vectorizar, para os gestos; nil se foi um excerto
+// Uma estação tirada do excerto de uma faixa do catálogo guarda-o até ser
+// trocada por outra lista: é com ele que se prolonga. Antes apagava-se logo,
+// a estação ficava sem semente e repetia as primeiras faixas a noite toda
+// (2026-11-30, «Future Love» dos Ride: 40 faixas em ciclo das 21:55 às 07:40).
+@property (nonatomic, strong) NSURL *estacaoExcerto;
+@property (nonatomic, copy) NSArray<NSString *> *estacaoQuemE;   // artista, álbum e título do excerto, para o vectorizar
 @property (nonatomic, strong) NSArray<NSURL *> *estacaoFila;              // o que falta tocar, com as desmarcadas (janela «A seguir»)
 @property (nonatomic, strong) NSMutableSet<NSString *> *estacaoDesmarcadas;   // as chaves das que não são para tocar
 @property (nonatomic, strong) NSMutableOrderedSet<NSString *> *estacaoPromovidas;   // as que foram arrastadas para cima (o rumo)
@@ -4902,6 +4908,7 @@ static NSString *ZPLinhaDoURL(NSURL *url) {
 // Passa a tocar por esta lista: a de um ficheiro M3U ou a de uma estação.
 - (void)adoptarLista:(NSArray<NSURL *> *)trackURLs {
     [self largarAListaDoCiclo];
+    [self largarOExcertoDaEstacao];   // uma estação nova guarda o seu depois disto
     // Abrir uma lista não interrompe o que se está a ouvir: se a faixa em curso
     // também pertencer à lista, a reprodução continua nela. Com o tocador parado
     // não há faixa em curso nenhuma, e era esse o erro de antes — tomava-se o
@@ -5243,7 +5250,6 @@ static NSString *ZPNomeDaEstacao(NSString *artista, NSString *titulo, NSString *
         NSData *dados = [saida.fileHandleForReading readDataToEndOfFile];
         NSData *queixas = [erros.fileHandleForReading readDataToEndOfFile];
         [task waitUntilExit];
-        limpar();
         int estado = task.terminationStatus;
         NSString *texto = [[NSString alloc] initWithData:dados encoding:NSUTF8StringEncoding] ?: @"";
         NSString *queixa = [[[NSString alloc] initWithData:queixas encoding:NSUTF8StringEncoding]
@@ -5264,10 +5270,11 @@ static NSString *ZPNomeDaEstacao(NSString *artista, NSString *titulo, NSString *
         NSMutableDictionary *pormenores = ZPLerInfoDaEstacao(info);
         dispatch_async(dispatch_get_main_queue(), ^{
             __strong typeof(fraco) forte = fraco;
-            if (!forte) return;
+            if (!forte) { limpar(); return; }
             forte.estacaoAPreparar = NO;
-            if (estado == 3 && seNaoHouver) { seNaoHouver(); return; }
+            if (estado == 3 && seNaoHouver) { limpar(); seNaoHouver(); return; }
             if (estado != 0 || faixas.count < 2) {
+                limpar();
                 forte.pidAAssumirDoMusica = nil;
                 NSLog(@"[Estação] vectorizar saiu com %d: %@", estado, queixa);
                 [forte avisarDaEstacao:NSLocalizedString(@"station_failed", @"Não foi possível criar a estação.") pormenor:queixa];
@@ -5278,6 +5285,8 @@ static NSString *ZPNomeDaEstacao(NSString *artista, NSString *titulo, NSString *
             forte.estacaoNome = nome;
             forte.estacaoFicheiro = nil;
             forte.estacaoSemente = apagar ? nil : semente;
+            forte.estacaoExcerto = apagar;   // o adoptarLista largou o da estação anterior
+            forte.estacaoQuemE = apagar ? quemE : nil;
             forte.estacaoFila = nil;
             forte.estacaoDesmarcadas = [NSMutableSet set];
             forte.estacaoPromovidas = [NSMutableOrderedSet orderedSetWithArray:lembrado[@"promovidas"] ?: @[]];
@@ -5332,13 +5341,28 @@ static NSDictionary<NSString *, NSDictionary<NSString *, NSArray<NSString *> *> 
     [dados writeToURL:ficheiro atomically:YES];
 }
 
+// A semente com que a estação se prolonga: a de sempre, ou o excerto guardado
+// quando ela nasceu de uma faixa do catálogo.
+- (NSString *)sementeParaProlongar {
+    if (self.estacaoSemente.length) return self.estacaoSemente;
+    NSString *excerto = self.estacaoExcerto.path;
+    return [[NSFileManager defaultManager] fileExistsAtPath:excerto] ? excerto : nil;
+}
+
+- (void)largarOExcertoDaEstacao {
+    if (!self.estacaoExcerto) return;
+    [[NSFileManager defaultManager] removeItemAtURL:self.estacaoExcerto error:NULL];
+    self.estacaoExcerto = nil;
+    self.estacaoQuemE = nil;
+}
+
 // A estação não acaba nas primeiras 50: quando faltam poucas por tocar, pede-se
 // mais ao vectorizar, com a mesma semente e o rumo que os gestos lhe deram, sem
 // as que a estação já tem nem as rejeitadas. As novas entram no fim da fila; o
 // que está arrumado não muda de sítio. Chamado a cada faixa nova.
 - (void)prolongarAEstacaoSeFaltarPouco {
     if (![self haEstacaoCorrente] || self.isShuffleModeActive || self.estacaoAPreparar || self.estacaoEsgotada) return;
-    NSString *semente = self.estacaoSemente;
+    NSString *semente = [self sementeParaProlongar];
     NSArray<NSURL *> *lista = self.audioFiles;
     if (!semente.length || (NSInteger)lista.count - 1 - self.currentTrackIndex > 5) return;
     NSURL *vectorizar = ZPVectorizar();
@@ -5359,6 +5383,10 @@ static NSDictionary<NSString *, NSDictionary<NSString *, NSArray<NSString *> *> 
     for (NSString *chave in self.estacaoPromovidas) [argumentos addObjectsFromArray:@[@"--rumo", chave]];
     for (NSString *chave in self.estacaoRejeitadas) [argumentos addObjectsFromArray:@[@"--longe", chave]];
     if ([[NSFileManager defaultManager] fileExistsAtPath:mapa]) [argumentos addObjectsFromArray:@[@"--mapa", mapa]];
+    NSArray<NSString *> *quemE = self.estacaoQuemE;
+    if (quemE.count == 3 && quemE[2].length) {
+        [argumentos addObjectsFromArray:@[@"--artista", quemE[0], @"--album", quemE[1], @"--titulo", quemE[2]]];
+    }
     NSTask *task = [[NSTask alloc] init];
     task.executableURL = vectorizar;
     task.arguments = argumentos;
@@ -5384,7 +5412,7 @@ static NSDictionary<NSString *, NSDictionary<NSString *, NSArray<NSString *> *> 
             if (!forte) return;
             forte.estacaoAPreparar = NO;
             // Entretanto a estação pode ter sido trocada por outra lista.
-            if (![forte haEstacaoCorrente] || ![forte.estacaoSemente isEqualToString:semente]) return;
+            if (![forte haEstacaoCorrente] || ![[forte sementeParaProlongar] isEqualToString:semente]) return;
             NSMutableArray<NSURL *> *nova = [forte.audioFiles mutableCopy];
             NSMutableSet<NSString *> *chaves = [NSMutableSet set];
             for (NSURL *u in nova) [chaves addObject:ZPChaveDaLinha(u)];
@@ -12857,6 +12885,7 @@ didReceiveNotificationResponse:(UNNotificationResponse *)resposta
 }
 
 - (void)applicationWillTerminate:(NSNotification *)notification {
+    [self largarOExcertoDaEstacao];
     // Uma gravação a decorrer fecha-se como se se tivesse carregado no botão:
     // o ficheiro fica com cabeçalho, e o BlackHole volta à frequência de antes.
     if (self.isRecording) {
