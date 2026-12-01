@@ -41,3 +41,31 @@ NSString *ZPProcessarGravacaoAgora(NSURL *wav, NSURL *raiz, NSArray<NSURL *> **p
 /// O mesmo numa fila própria, em série, com a raiz /var/tmp. `concluido` é
 /// chamado no thread principal.
 void ZPProcessarGravacao(NSURL *wav, void (^concluido)(NSArray<NSURL *> *pastas, NSString *relatorio));
+
+/// Um CD extraído pelo riporinador (faixaNN.wav em `pastaDosWAV`, e faixa00.wav
+/// com a zona antes da faixa 1) aos FLAC de 16 bits em
+/// <raiz>/<Artista do álbum>/<Álbum>/NN Título.flac (CD01, CD02… numa edição de
+/// vários discos):
+///
+///   1. o desvio de leitura do leitor medido pelo AccurateRip, pelo TOC do
+///      próprio disco, e as faixas corrigidas por ele; sem o disco na base, o
+///      último medido neste leitor;
+///   2. a verificação v1 e v2 de cada faixa;
+///   3. etiquetas da edição do MusicBrainz escolhida (`edicao`, a resposta de
+///      /ws/2/release/<id> com recordings, isrcs, labels, release-groups e
+///      artist-credits), o género e a capa do catálogo da Apple (ou a capa do
+///      Cover Art Archive), o CDDB e o ReplayGain;
+///   4. a zona antes da faixa 1 como «00», se tiver som.
+///
+/// `disco`: «offsets» (os Start Block das faixas de áudio, com os 150),
+/// «numeros», «leadout», «cddb», «discid», «suporte» (o disco na edição),
+/// «leitor» (o modelo, para lembrar o desvio) e «extraccao» (uma linha para o
+/// relatório). Sem `edicao`, os nomes ficam por pôr. O relatório vai para a
+/// pasta do disco como «Processamento.txt». Síncrona: nunca no thread principal.
+NSString *ZPProcessarCDAgora(NSURL *pastaDosWAV, NSDictionary *disco, NSDictionary *edicao, NSURL *raiz,
+                             NSArray<NSURL *> **pastas);
+
+/// O mesmo na fila das gravações, com a raiz /var/tmp. `concluido` é chamado no
+/// thread principal.
+void ZPProcessarCD(NSURL *pastaDosWAV, NSDictionary *disco, NSDictionary *edicao,
+                   void (^concluido)(NSArray<NSURL *> *pastas, NSString *relatorio));

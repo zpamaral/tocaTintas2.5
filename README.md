@@ -2,7 +2,7 @@
 
 # tocaTintas
 
-tocaTintas 5.0.0 (Manual do utente)
+tocaTintas 5.1.0 (Manual do utente)
 
 Novembro de 2026
 
@@ -920,7 +920,7 @@ Para o FLAC só a miniatura funciona, porque o macOS ignora as pré-visualizaç�
 
 ## Acerca e versão
 
-<img src="tocaTintas/Ajuda/imagens/acerca.png" alt="Janela Acerca do tocaTintas, versão 5.0.0, commit b21b3c1" width="250">
+<img src="tocaTintas/Ajuda/imagens/acerca.png" alt="Janela Acerca do tocaTintas, versão 5.1.0, commit b21b3c1" width="250">
 
 <sub>Fig. 4 — a janela Acerca, com o commit do Git entre parênteses.</sub>
 

@@ -303,3 +303,31 @@
 "origins_none" = "None";
 "origins_hint_music_artists" = "Artists that exist only in Music. Their origin comes from the genre Music gives them (see the next tab) unless you choose it here; “None” keeps them out of any restricted station.";
 "origins_hint_music_genres" = "The origin each Music genre gives to tracks whose artist has no files. Artists with files keep the origin from their tags.";
+
+/* Process CD */
+"cd_menu" = "Process CD…";
+"cd_title" = "Process CD";
+"cd_identifying" = "Identifying the disc…";
+"cd_starting" = "Preparing the drive…";
+"cd_ripping" = "Ripping: %d %% (track %ld of %ld)";
+"cd_rereading" = "Rereading the difficult sectors…";
+"cd_waiting_choice" = "Ripped; waiting for the release to be chosen.";
+"cd_processing" = "Verifying and encoding…";
+"cd_choose" = "This disc has several releases. Which one is yours?";
+"cd_use" = "Use This Release";
+"cd_cancel" = "Cancel";
+"cd_close" = "Close";
+"cd_show" = "Show in Finder";
+"cd_unknown" = "MusicBrainz doesn’t know this disc: the names are left to fill in.";
+"cd_no_answer" = "MusicBrainz didn’t answer: the names are left to fill in.";
+"cd_no_audio" = "This disc has no audio tracks.";
+"cd_no_helper" = "The application doesn’t include riporinador.";
+"cd_launch_failed" = "Couldn’t launch riporinador: %@";
+"cd_rip_failed" = "Ripping failed (status %d): %@ The files are kept in %@.";
+"cd_kept" = "The WAV files are kept in %@.";
+"cd_col_title" = "Title";
+"cd_col_country" = "Country";
+"cd_col_date" = "Date";
+"cd_col_label" = "Label";
+"cd_col_catno" = "Catalogue No.";
+"cd_col_format" = "Format";

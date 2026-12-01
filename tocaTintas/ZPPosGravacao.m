@@ -879,6 +879,48 @@ static uint32_t ZPSomaV2DaFaixaAR(const ZPGravacao *g, const ZPCorreccao *cs, in
 
 static int ZPSomaDosDigitos(long v) { int s = 0; for (; v > 0; v /= 10) s += v % 10; return s; }
 
+// O ficheiro do AccurateRip de um TOC: deslocamentos em sectores, com os 150
+// do princípio, e o fim do disco.
+static NSString *ZPEnderecoNoAccurateRip(NSArray<NSNumber *> *o, long fimDoDisco) {
+    uint32_t id1 = 0, id2 = 0;
+    int digitos = 0;
+    for (NSUInteger i = 0; i < o.count; ++i) {
+        long lba = o[i].longValue - 150;
+        id1 += (uint32_t)lba;
+        id2 += (uint32_t)(MAX(lba, 1L) * (long)(i + 1));
+        digitos += ZPSomaDosDigitos(o[i].longValue / 75);
+    }
+    id1 += (uint32_t)(fimDoDisco - 150);
+    id2 += (uint32_t)((fimDoDisco - 150) * (long)(o.count + 1));
+    uint32_t cddb = (uint32_t)(digitos % 255) << 24 | (uint32_t)(fimDoDisco / 75 - o[0].longValue / 75) << 8 | (uint32_t)o.count;
+    return [NSString stringWithFormat:@"https://www.accuraterip.com/accuraterip/%x/%x/%x/dBAR-%03lu-%08x-%08x-%08x.bin",
+            id1 & 0xF, id1 >> 4 & 0xF, id1 >> 8 & 0xF, (unsigned long)o.count, id1, id2, cddb];
+}
+
+// O que o AccurateRip tem desse TOC: por faixa, um dicionário soma (v1 ou v2)
+// → confiança somada dos conjuntos. nil se não tem o disco, ou se não
+// respondeu (`veio` a NO).
+static NSArray<NSDictionary<NSNumber *, NSNumber *> *> *ZPSomasNoAccurateRip(NSArray<NSNumber *> *o, long fimDoDisco, BOOL *veio) {
+    *veio = YES;
+    NSData *d = ZPPedir([NSURL URLWithString:ZPEnderecoNoAccurateRip(o, fimDoDisco)], veio);
+    if (!d.length) return nil;
+    NSMutableArray<NSMutableDictionary<NSNumber *, NSNumber *> *> *somas = [NSMutableArray array];
+    for (NSUInteger i = 0; i < o.count; ++i) [somas addObject:[NSMutableDictionary dictionary]];
+    const uint8_t *b = d.bytes;
+    for (NSUInteger p = 0; p + 13 <= d.length; ) {
+        NSUInteger nt = b[p];
+        p += 13;
+        if (nt != o.count || p + 9 * nt > d.length) break;
+        for (NSUInteger t = 0; t < nt; ++t, p += 9) {
+            uint8_t conf = b[p];
+            uint32_t crc = (uint32_t)b[p+1] | (uint32_t)b[p+2] << 8 | (uint32_t)b[p+3] << 16 | (uint32_t)b[p+4] << 24;
+            if (!conf || !crc) continue;   // soma 0: faixa muda, nada a verificar
+            somas[t][@(crc)] = @([somas[t][@(crc)] longValue] + conf);
+        }
+    }
+    return somas;
+}
+
 // Os TOC de CD do grupo, sem repetir: cada um com os deslocamentos (em
 // sectores, com os 150 do princípio) e o fim, e o que o AccurateRip tem dele:
 // por faixa, um dicionário soma v1 → confiança somada dos conjuntos.
@@ -900,39 +942,13 @@ static NSArray<NSDictionary *> *ZPDiscosNoAccurateRip(NSString *grupo, long disc
                 NSArray<NSNumber *> *o = ZPOuNada(dc[@"offsets"]);
                 long fimDoDisco = [ZPOuNada(dc[@"sectors"]) longValue];
                 if ((long)o.count != faixasNoDisco || fimDoDisco <= 0) continue;
-                uint32_t id1 = 0, id2 = 0;
-                int digitos = 0;
-                for (NSUInteger i = 0; i < o.count; ++i) {
-                    long lba = o[i].longValue - 150;
-                    id1 += (uint32_t)lba;
-                    id2 += (uint32_t)(MAX(lba, 1L) * (long)(i + 1));
-                    digitos += ZPSomaDosDigitos(o[i].longValue / 75);
-                }
-                id1 += (uint32_t)(fimDoDisco - 150);
-                id2 += (uint32_t)((fimDoDisco - 150) * (long)(o.count + 1));
-                uint32_t cddb = (uint32_t)(digitos % 255) << 24 | (uint32_t)(fimDoDisco / 75 - o[0].longValue / 75) << 8 | (uint32_t)o.count;
-                NSString *endereco = [NSString stringWithFormat:@"https://www.accuraterip.com/accuraterip/%x/%x/%x/dBAR-%03lu-%08x-%08x-%08x.bin",
-                                      id1 & 0xF, id1 >> 4 & 0xF, id1 >> 8 & 0xF, (unsigned long)o.count, id1, id2, cddb];
+                NSString *endereco = ZPEnderecoNoAccurateRip(o, fimDoDisco);
                 if ([vistos containsObject:endereco]) continue;
                 [vistos addObject:endereco];
                 BOOL veio = YES;
-                NSData *d = ZPPedir([NSURL URLWithString:endereco], &veio);
+                NSArray *somas = ZPSomasNoAccurateRip(o, fimDoDisco, &veio);
                 if (!veio) *respondeu = NO;
-                if (!d.length) continue;
-                NSMutableArray<NSMutableDictionary<NSNumber *, NSNumber *> *> *somas = [NSMutableArray array];
-                for (NSUInteger i = 0; i < o.count; ++i) [somas addObject:[NSMutableDictionary dictionary]];
-                const uint8_t *b = d.bytes;
-                for (NSUInteger p = 0; p + 13 <= d.length; ) {
-                    NSUInteger nt = b[p];
-                    p += 13;
-                    if (nt != o.count || p + 9 * nt > d.length) break;
-                    for (NSUInteger t = 0; t < nt; ++t, p += 9) {
-                        uint8_t conf = b[p];
-                        uint32_t crc = (uint32_t)b[p+1] | (uint32_t)b[p+2] << 8 | (uint32_t)b[p+3] << 16 | (uint32_t)b[p+4] << 24;
-                        if (!conf || !crc) continue;   // soma 0: faixa muda, nada a verificar
-                        somas[t][@(crc)] = @([somas[t][@(crc)] longValue] + conf);
-                    }
-                }
+                if (!somas) continue;
                 [discos addObject:@{ @"offsets": o, @"fim": @(fimDoDisco), @"somas": somas, @"id": dc[@"id"] ?: @"" }];
             }
         }
@@ -1053,6 +1069,34 @@ static NSString *ZPAlinharPeloAccurateRip(const ZPGravacao *g, const ZPCorreccao
 }
 
 #pragma mark - O processamento
+
+// A capa também solta, em albumart_backup/, como nas pastas da fonoteca: os
+// mesmos bytes que vão embutidos, em cover.jpg ou cover.png, que é onde o
+// tocaTintas a procura. Só um formato que ele aí não lê (GIF, WebP, HEIC…)
+// passa a PNG, que não perde nada. Uma que lá esteja (uma faixa regravada para
+// um álbum já feito) fica. Devolve a frase do relatório, com espaço à frente.
+static NSString *ZPGuardarCapaSolta(NSURL *pasta, NSData *capa) {
+    if (!capa) return @" Sem capa.";
+    NSURL *copias = [pasta URLByAppendingPathComponent:@"albumart_backup" isDirectory:YES];
+    NSString *formato = ZPFormatoDaImagem(capa);
+    NSData *solta = capa;
+    if (![formato isEqualToString:@"jpg"] && ![formato isEqualToString:@"png"]) {
+        formato = @"png";
+        solta = [[NSBitmapImageRep imageRepWithData:capa] representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
+    }
+    NSString *nome = [@"cover" stringByAppendingPathExtension:formato];
+    NSURL *destino = [copias URLByAppendingPathComponent:nome];
+    for (NSString *outro in @[ @"cover.jpg", @"cover.png" ]) {
+        if ([[NSFileManager defaultManager] fileExistsAtPath:[copias URLByAppendingPathComponent:outro].path]) {
+            return @" A capa que já estava em albumart_backup ficou.";
+        }
+    }
+    if (solta && [[NSFileManager defaultManager] createDirectoryAtURL:copias withIntermediateDirectories:YES attributes:nil error:NULL]
+        && [solta writeToURL:destino atomically:YES]) {
+        return [NSString stringWithFormat:@" Capa em albumart_backup/%@.", nome];
+    }
+    return [NSString stringWithFormat:@" Não consegui escrever albumart_backup/%@.", nome];
+}
 
 static NSString *ZPNomeDeFicheiro(NSString *s) {
     NSString *n = [[s ?: @"" stringByReplacingOccurrencesOfString:@"/" withString:@"-"]
@@ -1716,35 +1760,7 @@ NSString *ZPProcessarGravacaoAgora(NSURL *wav, NSURL *raiz, NSArray<NSURL *> **p
         }
         [pastas addObject:pasta];
 
-        // A capa também solta, em albumart_backup/, como nas pastas da
-        // fonoteca: os mesmos bytes que vão embutidos, em cover.jpg ou
-        // cover.png, que é onde o tocaTintas a procura. Só um formato que ele
-        // aí não lê (GIF, WebP, HEIC…) passa a PNG, que não perde nada. Uma
-        // que lá esteja (uma faixa regravada para um álbum já feito) fica.
-        NSString *notaDaCapa = @" Sem capa.";
-        if (capa) {
-            NSURL *copias = [pasta URLByAppendingPathComponent:@"albumart_backup" isDirectory:YES];
-            NSString *formato = ZPFormatoDaImagem(capa);
-            NSData *solta = capa;
-            if (![formato isEqualToString:@"jpg"] && ![formato isEqualToString:@"png"]) {
-                formato = @"png";
-                solta = [[NSBitmapImageRep imageRepWithData:capa] representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
-            }
-            NSString *nome = [@"cover" stringByAppendingPathExtension:formato];
-            NSURL *destino = [copias URLByAppendingPathComponent:nome];
-            BOOL jaHa = NO;
-            for (NSString *outro in @[ @"cover.jpg", @"cover.png" ]) {
-                if ([[NSFileManager defaultManager] fileExistsAtPath:[copias URLByAppendingPathComponent:outro].path]) jaHa = YES;
-            }
-            if (jaHa) {
-                notaDaCapa = @" A capa que já estava em albumart_backup ficou.";
-            } else if (solta && [[NSFileManager defaultManager] createDirectoryAtURL:copias withIntermediateDirectories:YES attributes:nil error:NULL]
-                       && [solta writeToURL:destino atomically:YES]) {
-                notaDaCapa = [NSString stringWithFormat:@" Capa em albumart_backup/%@.", nome];
-            } else {
-                notaDaCapa = [NSString stringWithFormat:@" Não consegui escrever albumart_backup/%@.", nome];
-            }
-        }
+        NSString *notaDaCapa = ZPGuardarCapaSolta(pasta, capa);   // e em albumart_backup/
         long long ruido = 0;
         NSUInteger comRuido = 0;
         for (NSMutableDictionary *f in inteiras) if ([f[@"ruido"] longLongValue] > 0) { ruido += [f[@"ruido"] longLongValue]; ++comRuido; }
@@ -1895,7 +1911,9 @@ NSString *ZPProcessarGravacaoAgora(NSURL *wav, NSURL *raiz, NSArray<NSURL *> **p
     return relatorio;
 }
 
-void ZPProcessarGravacao(NSURL *wav, void (^concluido)(NSArray<NSURL *> *pastas, NSString *relatorio)) {
+// Uma fila só para as gravações e para os CD: um de cada vez, que cada um
+// ocupa o disco e a memória.
+static dispatch_queue_t ZPFilaDoProcessamento(void) {
     static dispatch_queue_t fila;
     static dispatch_once_t umaVez;
     dispatch_once(&umaVez, ^{
@@ -1903,11 +1921,498 @@ void ZPProcessarGravacao(NSURL *wav, void (^concluido)(NSArray<NSURL *> *pastas,
         fila = dispatch_queue_create("com.tocaTintas.posGravacao",
                                      dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL, QOS_CLASS_UTILITY, 0));
     });
-    dispatch_async(fila, ^{
+    return fila;
+}
+
+void ZPProcessarGravacao(NSURL *wav, void (^concluido)(NSArray<NSURL *> *pastas, NSString *relatorio)) {
+    dispatch_async(ZPFilaDoProcessamento(), ^{
         @autoreleasepool {
             NSArray<NSURL *> *pastas = nil;
             NSString *relatorio = ZPProcessarGravacaoAgora(wav, [NSURL fileURLWithPath:@"/var/tmp" isDirectory:YES], &pastas);
             NSLog(@"[Pós-gravação] %@", relatorio);
+            if (concluido) {
+                dispatch_async(dispatch_get_main_queue(), ^{ concluido(pastas, relatorio); });
+            }
+        }
+    });
+}
+
+#pragma mark - CD extraído pelo riporinador
+
+// O desvio de leitura procurado para cada lado, em amostras. Os leitores da
+// lista do AccurateRip vão de −1164 a +1858. Fica abaixo dos 5 sectores das
+// pontas do disco que as somas não contam (2940 tramas): o que falta antes da
+// faixa 1 e depois do leadout pode ser zeros sem mudar soma nenhuma.
+static const long long kZPDesvioMaximoDoLeitor = 2000;
+static const long long kZPMargem = kZPDesvioMaximoDoLeitor + 2;
+
+// Σ_{j=1}^{L} j·x[a+s+j−1] para s = 0…n−1, sobre palavras já em memória (a
+// mesma conta de ZPSomasAR). Lê até x[a+n+L−1].
+static void ZPSomasARDasPalavras(const uint32_t *x, long long a, long long L, long long n, uint32_t *saida) {
+    uint32_t C = 0, S = 0;
+    for (long long j = 0; j < L; ++j) { C += (uint32_t)(j + 1) * x[a + j]; S += x[a + j]; }
+    for (long long s = 0; s < n; ++s) {
+        saida[s] = C;
+        C = C - S + (uint32_t)L * x[a + s + L];
+        S = S - x[a + s] + x[a + s + L];
+    }
+}
+
+// A soma v1 de uma faixa de W tramas a começar em a + s, s = 0…n−1, com as
+// regras das pontas do disco (ver ZPSomasDaFaixaAR).
+static void ZPSomasDaFaixaARDasPalavras(const uint32_t *x, long long a, long long W, BOOL primeira, BOOL ultima,
+                                        long long n, uint32_t *saida) {
+    ZPSomasARDasPalavras(x, a, ultima ? W - 5 * kZPSectorAR : W, n, saida);
+    if (!primeira) return;
+    uint32_t *menos = malloc(sizeof(uint32_t) * (size_t)n);
+    ZPSomasARDasPalavras(x, a, 5 * kZPSectorAR - 2, n, menos);
+    for (long long s = 0; s < n; ++s) saida[s] -= menos[s];
+    free(menos);
+}
+
+// A soma v2 de uma faixa de W tramas a começar em a (ver ZPSomaV2DaFaixaAR).
+static uint32_t ZPSomaV2DasPalavras(const uint32_t *x, long long a, long long W, BOOL primeira, BOOL ultima) {
+    const long long de = primeira ? 5 * kZPSectorAR - 1 : 1, ate = ultima ? W - 5 * kZPSectorAR : W;
+    uint32_t soma = 0;
+    for (long long i = 0; i < W; ++i) {
+        long long mult = i + 1;
+        if (mult < de || mult > ate) continue;
+        uint64_t produto = (uint64_t)x[a + i] * (uint64_t)mult;
+        soma += (uint32_t)produto + (uint32_t)(produto >> 32);
+    }
+    return soma;
+}
+
+// O áudio de um WAV de 16 bits, 44,1 kHz e dois canais, como o riporinador o
+// escreve: as tramas são palavras de 32 bits com o esquerdo em baixo (a ordem
+// do WAV é a do AccurateRip). Mapeado, sem cópia. nil se não for esse formato.
+static NSData *ZPAudioDoWAV(NSURL *wav, const uint32_t **palavras, long long *tramas) {
+    NSData *d = [NSData dataWithContentsOfURL:wav options:NSDataReadingMappedAlways error:NULL];
+    const uint8_t *b = d.bytes;
+    if (d.length < 12 || memcmp(b, "RIFF", 4) || memcmp(b + 8, "WAVE", 4)) return nil;
+    BOOL formatoBom = NO;
+    for (NSUInteger p = 12; p + 8 <= d.length; ) {
+        uint32_t tam = (uint32_t)b[p+4] | (uint32_t)b[p+5] << 8 | (uint32_t)b[p+6] << 16 | (uint32_t)b[p+7] << 24;
+        if (!memcmp(b + p, "fmt ", 4) && p + 24 <= d.length) {
+            uint16_t tipo = b[p+8] | b[p+9] << 8, canais = b[p+10] | b[p+11] << 8, bits = b[p+22] | b[p+23] << 8;
+            uint32_t taxa = (uint32_t)b[p+12] | (uint32_t)b[p+13] << 8 | (uint32_t)b[p+14] << 16 | (uint32_t)b[p+15] << 24;
+            formatoBom = tipo == 1 && canais == 2 && bits == 16 && taxa == 44100;
+        } else if (!memcmp(b + p, "data", 4)) {
+            if (!formatoBom) return nil;
+            *palavras = (const uint32_t *)(b + p + 8);
+            *tramas = (long long)(MIN((NSUInteger)tam, d.length - p - 8) / 4);
+            return d;
+        }
+        p += 8 + tam + (tam & 1);
+    }
+    return nil;
+}
+
+// As tramas `de` a `de + n` do disco, sem correcção nenhuma, com o que faltar
+// (antes da faixa 1, depois do leadout, ou um WAV curto) a zeros. As faixas
+// são os WAV seguidos; `inicios` diz onde cada uma começa no disco.
+static void ZPLerDoDisco(NSArray<NSData *> *audios, const uint32_t **palavras, const long long *tramas, const long long *inicios,
+                         NSUInteger nf, long long de, long long n, uint32_t *destino) {
+    memset(destino, 0, (size_t)n * sizeof(uint32_t));
+    for (NSUInteger k = 0; k < nf; ++k) {
+        if (!audios[k].length) continue;
+        long long a = MAX(de, inicios[k]), b = MIN(de + n, inicios[k] + tramas[k]);
+        if (a < b) memcpy(destino + (a - de), palavras[k] + (a - inicios[k]), (size_t)(b - a) * sizeof(uint32_t));
+    }
+}
+
+static void ZPPalavrasParaFloat(const uint32_t *x, long long n, float *f) {
+    for (long long i = 0; i < n; ++i) {
+        f[2*i]   = (float)(int16_t)(x[i] & 0xFFFF) / 32768.0f;
+        f[2*i+1] = (float)(int16_t)(x[i] >> 16) / 32768.0f;
+    }
+}
+
+NSString *ZPProcessarCDAgora(NSURL *pastaDosWAV, NSDictionary *disco, NSDictionary *edicao, NSURL *raiz, NSArray<NSURL *> **pastasEscritas) {
+    if (pastasEscritas) *pastasEscritas = @[];
+    NSArray<NSNumber *> *offsets = disco[@"offsets"], *numeros = disco[@"numeros"];
+    long leadout = [disco[@"leadout"] longValue];
+    const NSUInteger nf = offsets.count;
+    if (!nf || numeros.count != nf || leadout <= offsets.lastObject.longValue) return @"TOC sem faixas de áudio: nada a processar.";
+    NSString *cddb = disco[@"cddb"] ?: @"", *discid = disco[@"discid"];
+    NSMutableArray<NSString *> *rel = [NSMutableArray array];
+
+    // 1. Os WAV, mapeados, e onde cada faixa começa no disco (em tramas,
+    // contadas do princípio da faixa 1).
+    NSMutableArray<NSData *> *audios = [NSMutableArray array];
+    const uint32_t **palavras = calloc(nf, sizeof(uint32_t *));
+    long long *tramas = calloc(nf, sizeof(long long)), *inicios = calloc(nf, sizeof(long long)), *larguras = calloc(nf, sizeof(long long));
+    NSMutableArray<NSString *> *notasDosWAV = [NSMutableArray array];
+    for (NSUInteger k = 0; k < nf; ++k) {
+        long fim = k + 1 < nf ? offsets[k+1].longValue : leadout;
+        inicios[k] = (offsets[k].longLongValue - offsets[0].longLongValue) * kZPSectorAR;
+        larguras[k] = (fim - offsets[k].longValue) * kZPSectorAR;
+        NSURL *wav = [pastaDosWAV URLByAppendingPathComponent:[NSString stringWithFormat:@"faixa%02ld.wav", numeros[k].longValue]];
+        NSData *d = ZPAudioDoWAV(wav, &palavras[k], &tramas[k]);
+        [audios addObject:d ?: [NSData data]];
+        if (!d) {
+            [notasDosWAV addObject:[NSString stringWithFormat:@"  %@ não existe ou não é WAV de 16 bits, 44,1 kHz, estéreo.", wav.lastPathComponent]];
+            tramas[k] = 0;
+        } else if (tramas[k] != larguras[k]) {
+            [notasDosWAV addObject:[NSString stringWithFormat:@"  %@ tem %lld tramas e o TOC dá-lhe %lld; o que faltar fica a zeros.",
+                                    wav.lastPathComponent, tramas[k], larguras[k]]];
+            tramas[k] = MIN(tramas[k], larguras[k]);
+        }
+    }
+    void (^libertar)(void) = ^{ free(palavras); free(tramas); free(inicios); free(larguras); };
+    NSUInteger faltam = 0;
+    for (NSData *d in audios) if (!d.length) ++faltam;
+    if (faltam == nf) {
+        libertar();
+        return [NSString stringWithFormat:@"Nenhum WAV legível em %@: nada a processar.", pastaDosWAV.path];
+    }
+
+    // 2. AccurateRip pelo TOC do próprio disco, com a procura do desvio de
+    // leitura: o riporinador grava o que o leitor dá, e cada leitor lê umas
+    // amostras ao lado. Cada faixa desliza ±2000 amostras; o desvio é o que
+    // somar mais confiança no disco, e fica lembrado por leitor para os discos
+    // que o AccurateRip não tem. As faixas escrevem-se já corrigidas, como no
+    // EAC e no whipper.
+    BOOL arRespondeu = YES;
+    NSArray<NSDictionary<NSNumber *, NSNumber *> *> *somasAR = ZPSomasNoAccurateRip(offsets, leadout, &arRespondeu);
+    const long long M = kZPDesvioMaximoDoLeitor, janela = 2 * M + 1;
+    NSMutableDictionary<NSNumber *, NSNumber *> *peso = [NSMutableDictionary dictionary];   // desvio → confiança somada
+    uint32_t *somas = malloc(sizeof(uint32_t) * (size_t)janela);
+    for (NSUInteger k = 0; somasAR && k < nf; ++k) {
+        NSDictionary<NSNumber *, NSNumber *> *alvo = somasAR[k];
+        if (!alvo.count || !audios[k].length) continue;
+        long long W = larguras[k];
+        uint32_t *x = malloc(sizeof(uint32_t) * (size_t)(W + 2 * kZPMargem));
+        ZPLerDoDisco(audios, palavras, tramas, inicios, nf, inicios[k] - kZPMargem, W + 2 * kZPMargem, x);
+        ZPSomasDaFaixaARDasPalavras(x, kZPMargem - M, W, k == 0, k + 1 == nf, janela, somas);
+        NSMutableDictionary<NSNumber *, NSNumber *> *daqui = [NSMutableDictionary dictionary];
+        for (long long s = 0; s < janela; ++s) {
+            NSNumber *conf = alvo[@(somas[s])];
+            if (conf && conf.longValue > [daqui[@(s - M)] longValue]) daqui[@(s - M)] = conf;
+        }
+        for (NSNumber *o in daqui) peso[o] = @([peso[o] longValue] + daqui[o].longValue);
+        free(x);
+    }
+    free(somas);
+    NSString *leitor = disco[@"leitor"] ?: @"";
+    NSDictionary *guardados = [[NSUserDefaults standardUserDefaults] dictionaryForKey:@"ZPDesvioDosLeitoresCD"] ?: @{};
+    NSNumber *melhor = nil;
+    for (NSNumber *o in peso) if (!melhor || peso[o].longValue > peso[melhor].longValue) melhor = o;
+    long long desvio = 0;
+    NSString *deOnde;
+    if (melhor) {
+        desvio = melhor.longLongValue;
+        deOnde = @"medido neste disco";
+        if (leitor.length) {
+            NSMutableDictionary *novos = [guardados mutableCopy];
+            novos[leitor] = melhor;
+            [[NSUserDefaults standardUserDefaults] setObject:novos forKey:@"ZPDesvioDosLeitoresCD"];
+        }
+    } else if (leitor.length && [guardados[leitor] isKindOfClass:[NSNumber class]]) {
+        desvio = [guardados[leitor] longLongValue];
+        deOnde = @"o deste leitor, medido noutro disco";
+    } else {
+        deOnde = @"desconhecido: as faixas vão como o leitor as deu, sem correcção";
+    }
+
+    // 3. Cada faixa já corrigida: a verificação, a grelha (silêncio digital) e
+    // a sonoridade. Fica só o que é pequeno; o áudio volta a ler-se no fim.
+    NSMutableArray<NSMutableDictionary *> *faixas = [NSMutableArray array];
+    NSMutableData *blocosDoAlbum = [NSMutableData data];
+    double picoDoAlbum = 0.0;
+    NSUInteger verificadas = 0, mudas = 0, comAR = 0;
+    long confianca = 0;
+    for (NSUInteger k = 0; k < nf; ++k) {
+        NSMutableDictionary *f = [@{ @"numero": numeros[k] } mutableCopy];
+        [faixas addObject:f];
+        if (!audios[k].length) { f[@"falta"] = @YES; continue; }
+        long long W = larguras[k];
+        // Uma trama a mais, a zeros: a v1 (ZPSomasARDasPalavras) lê-a.
+        uint32_t *x = calloc((size_t)(W + 1), sizeof(uint32_t));
+        ZPLerDoDisco(audios, palavras, tramas, inicios, nf, inicios[k] + desvio, W, x);
+        BOOL muda = YES;
+        for (long long i = 0; i < W && muda; ++i) if (x[i]) muda = NO;
+        f[@"silencio"] = @(muda);
+        if (muda) ++mudas;
+        NSDictionary<NSNumber *, NSNumber *> *alvo = somasAR ? somasAR[k] : nil;
+        if (alvo.count && !muda) {
+            ++comAR;
+            uint32_t v1 = 0;
+            ZPSomasDaFaixaARDasPalavras(x, 0, W, k == 0, k + 1 == nf, 1, &v1);
+            uint32_t v2 = ZPSomaV2DasPalavras(x, 0, W, k == 0, k + 1 == nf);
+            long c1 = [alvo[@(v1)] longValue], c2 = [alvo[@(v2)] longValue];
+            f[@"ar1"] = @(c1);
+            f[@"ar2"] = @(c2);
+            if (c1 || c2) { ++verificadas; confianca = MAX(confianca, MAX(c1, c2)); }
+        }
+        float *buf = malloc(sizeof(float) * 2 * (size_t)W);
+        ZPPalavrasParaFloat(x, W, buf);
+        free(x);
+        ZPGravacao g = { buf, W, 44100.0 };
+        double pico = 0.0;
+        NSData *blocos = ZPBlocosDeEnergia(&g, NULL, 0, 0, W, &pico);
+        free(buf);
+        f[@"blocos"] = blocos;
+        f[@"pico"] = @(pico);
+        [blocosDoAlbum appendData:blocos];
+        picoDoAlbum = MAX(picoDoAlbum, pico);
+    }
+
+    // 4. Os nomes: da edição do MusicBrainz que se escolheu, do disco que
+    // tem este TOC; as faixas pela ordem, ou pelo número se faltar alguma.
+    NSArray *suportes = ZPOuNada(edicao[@"media"]);
+    long posicao = [disco[@"suporte"] longValue];
+    NSDictionary *suporte = nil;
+    for (NSDictionary *m in suportes) if ([ZPOuNada(m[@"position"]) longValue] == posicao) suporte = m;
+    for (NSDictionary *m in suportes) {
+        if (suporte) break;
+        for (NSDictionary *dc in m[@"discs"]) if ([dc[@"id"] isEqual:discid]) suporte = m;
+    }
+    if (!suporte && suportes.count == 1) suporte = suportes[0];
+    if (suporte) posicao = [ZPOuNada(suporte[@"position"]) longValue] ?: 1;
+    if (posicao <= 0) posicao = 1;
+    NSArray *dasFaixas = ZPOuNada(suporte[@"tracks"]);
+    for (NSUInteger k = 0; k < nf; ++k) {
+        NSDictionary *mt = nil;
+        if (dasFaixas.count == nf) mt = dasFaixas[k];
+        else for (NSDictionary *t in dasFaixas) if ([ZPOuNada(t[@"position"]) longValue] == numeros[k].longValue) mt = t;
+        if (mt) faixas[k][@"mb"] = mt;
+    }
+    BOOL comNomes = edicao && suporte;
+    NSString *nomeDoAlbum = comNomes ? (ZPOuNada(edicao[@"title"]) ?: @"Sem nome") : [NSString stringWithFormat:@"CD %@", cddb];
+    NSString *artistaDoAlbum = comNomes ? (ZPCreditoDoMusicBrainz(ZPOuNada(edicao[@"artist-credit"])) ?: @"Artista desconhecido")
+                                        : @"Artista desconhecido";
+    NSString *ano = [ZPOuNada(edicao[@"date"]) ?: @"" description];
+    if (ano.length > 4) ano = [ano substringToIndex:4];
+    NSArray *editoras = ZPOuNada(edicao[@"label-info"]);
+    NSDictionary *primeiraEditora = editoras.count ? editoras[0] : nil;
+    NSString *editora = ZPOuNada(ZPOuNada(primeiraEditora[@"label"])[@"name"]);
+    NSString *catalogo = ZPOuNada(primeiraEditora[@"catalog-number"]);
+    long discos = MAX((long)suportes.count, 1L);
+    long total = [ZPOuNada(suporte[@"track-count"]) longValue] ?: (long)nf;
+
+    // O catálogo da Apple dá o género e a capa a 600 px, como na fonoteca;
+    // os nomes ficam os do MusicBrainz.
+    NSDictionary *cat = nil;
+    if (comNomes) {
+        NSMutableArray<NSDictionary *> *marcas = [NSMutableArray array];
+        for (NSUInteger k = 0; k < nf; ++k) {
+            NSString *t = ZPOuNada(faixas[k][@"mb"][@"title"]) ?: @"";
+            [marcas addObject:@{ @"titulo": t, @"duracao": @(larguras[k] / 44100.0) }];
+        }
+        cat = ZPAlbumNoCatalogo(artistaDoAlbum, nomeDoAlbum, marcas);
+    }
+    NSDictionary *albumDoCatalogo = cat[@"album"];
+    NSArray *faixasDoCatalogo = cat[@"faixas"];
+    NSString *genero = ZPOuNada(albumDoCatalogo[@"primaryGenreName"])
+                    ?: (faixasDoCatalogo.count ? ZPOuNada(((NSDictionary *)faixasDoCatalogo[0])[@"primaryGenreName"]) : nil);
+    BOOL erudita = [genero isEqualToString:@"Classical"] || [genero isEqualToString:@"Clássica"];
+    NSString *grupo = ZPOuNada(ZPOuNada(edicao[@"release-group"])[@"id"]);
+    if (erudita) genero = ZPEOperaNoMusicBrainz(artistaDoAlbum, nomeDoAlbum, grupo) ? @"Opera" : @"Erudite";
+    NSData *capa = albumDoCatalogo ? [ZPCatalogoDaApple capaDoAlbum:albumDoCatalogo lado:600] : nil;
+    NSString *deOndeACapa = capa ? @"do catálogo da Apple" : nil;
+    if (!capa && comNomes) {
+        NSMutableArray<NSString *> *enderecos = [NSMutableArray array];
+        if ([ZPOuNada(ZPOuNada(edicao[@"cover-art-archive"])[@"front"]) boolValue]) {
+            [enderecos addObject:[NSString stringWithFormat:@"https://coverartarchive.org/release/%@/front-500", edicao[@"id"]]];
+        }
+        if (grupo) [enderecos addObject:[NSString stringWithFormat:@"https://coverartarchive.org/release-group/%@/front-500", grupo]];
+        for (NSString *e in enderecos) {
+            NSData *d = ZPPedir([NSURL URLWithString:e], NULL);
+            if (d.length && ZPFormatoDaImagem(d)) { capa = d; deOndeACapa = @"do Cover Art Archive"; break; }
+        }
+    }
+
+    // 5. A pasta: <Artista>/<Álbum>, e CD01, CD02… numa edição de vários
+    // discos, como nas gravações.
+    NSURL *pasta = [[raiz URLByAppendingPathComponent:ZPNomeDeFicheiro(artistaDoAlbum) isDirectory:YES]
+                    URLByAppendingPathComponent:ZPNomeDeFicheiro(nomeDoAlbum) isDirectory:YES];
+    NSString *pastaDoDisco = discos > 1 ? [pasta.path stringByAppendingPathComponent:[NSString stringWithFormat:@"CD%02ld", posicao]] : pasta.path;
+    BOOL jaTinha = NO;
+    for (NSString *nome in [[NSFileManager defaultManager] contentsOfDirectoryAtPath:pastaDoDisco error:NULL] ?: @[]) {
+        if ([nome.pathExtension.lowercaseString isEqualToString:@"flac"]) { jaTinha = YES; break; }
+    }
+    NSError *erro = nil;
+    if (![[NSFileManager defaultManager] createDirectoryAtPath:pastaDoDisco withIntermediateDirectories:YES attributes:nil error:&erro]) {
+        libertar();
+        return [NSString stringWithFormat:@"Não consegui criar %@: %@", pastaDoDisco, erro.localizedDescription];
+    }
+    NSString *notaDaCapa = ZPGuardarCapaSolta(pasta, capa);
+    if (capa && deOndeACapa && [notaDaCapa hasSuffix:@"."]) {
+        notaDaCapa = [[notaDaCapa substringToIndex:notaDaCapa.length - 1] stringByAppendingFormat:@" (%@).", deOndeACapa];
+    }
+    if (discos > 1) {
+        NSString *atalho = [pastaDoDisco stringByAppendingPathComponent:@"albumart_backup"];
+        if ([[NSFileManager defaultManager] fileExistsAtPath:[pasta.path stringByAppendingPathComponent:@"albumart_backup"]]
+            && ![[NSFileManager defaultManager] attributesOfItemAtPath:atalho error:NULL]) {
+            [[NSFileManager defaultManager] createSymbolicLinkAtPath:atalho withDestinationPath:@"../albumart_backup" error:NULL];
+        }
+    }
+
+    // 6. As etiquetas e os FLAC, de 16 bits como o disco.
+    double sonoridadeDoAlbum = ZPSonoridade(blocosDoAlbum);
+    double ganhoDoAlbum = -18.0 - sonoridadeDoAlbum;
+    NSMutableArray<NSString *> *linhas = [NSMutableArray array];
+    NSUInteger escritas = 0;
+    for (NSUInteger k = 0; k < nf; ++k) {
+        NSMutableDictionary *f = faixas[k];
+        long numero = numeros[k].longValue;
+        NSDictionary *mt = f[@"mb"];
+        if (f[@"falta"]) {
+            [linhas addObject:[NSString stringWithFormat:@"  -- faixa %02ld: sem WAV, não sai.", numero]];
+            continue;
+        }
+        NSString *titulo = ZPOuNada(mt[@"title"]) ?: ZPOuNada(mt[@"recording"][@"title"]) ?: [NSString stringWithFormat:@"Faixa %02ld", numero];
+        long numeroNoDisco = [ZPOuNada(mt[@"position"]) longValue] ?: numero;
+        double sonoridade = ZPSonoridade(f[@"blocos"]);
+        double ganho = -18.0 - sonoridade;
+        NSMutableArray<NSArray<NSString *> *> *et = [NSMutableArray array];
+        void (^por)(NSString *, id) = ^(NSString *chave, id v) {
+            NSString *s = [ZPOuNada(v) description];
+            if (s.length) [et addObject:@[ chave, s ]];
+        };
+        NSString *creditado = ZPCreditoDoMusicBrainz(ZPOuNada(mt[@"artist-credit"]) ?: ZPOuNada(mt[@"recording"][@"artist-credit"]));
+        por(@"ARTIST", creditado ?: artistaDoAlbum);
+        por(@"ALBUMARTIST", artistaDoAlbum);
+        por(@"ALBUM", nomeDoAlbum);
+        por(@"DATE", ano);
+        por(@"GENRE", genero);
+        por(@"TITLE", titulo);
+        por(@"TRACKNUMBER", [NSString stringWithFormat:@"%02ld", numeroNoDisco]);
+        por(@"TRACKTOTAL", [NSString stringWithFormat:@"%02ld", total]);
+        por(@"DISCNUMBER", @(posicao));
+        por(@"DISCTOTAL", @(discos));
+        por(@"LABEL", editora);
+        por(@"CATALOGNUMBER", catalogo);
+        NSArray *isrcs = ZPOuNada(mt[@"recording"][@"isrcs"]);
+        por(@"ISRC", isrcs.count ? isrcs[0] : nil);
+        por(@"BARCODE", edicao[@"barcode"]);
+        por(@"CDDB", cddb);
+        por(@"MUSICBRAINZ_DISCID", discid);
+        por(@"MUSICBRAINZ_ALBUMID", edicao[@"id"]);
+        por(@"MUSICBRAINZ_RELEASEGROUPID", grupo);
+        por(@"MUSICBRAINZ_TRACKID", mt[@"recording"][@"id"]);
+        por(@"MUSICBRAINZ_RELEASETRACKID", mt[@"id"]);
+        if (sonoridade > kZPSemSonoridade) {
+            por(@"REPLAYGAIN_TRACK_GAIN", [NSString stringWithFormat:@"%+.2f dB", ganho]);
+            por(@"REPLAYGAIN_TRACK_PEAK", [NSString stringWithFormat:@"%.8f", [f[@"pico"] doubleValue]]);
+        }
+        if (sonoridadeDoAlbum > kZPSemSonoridade && !jaTinha) {
+            por(@"REPLAYGAIN_ALBUM_GAIN", [NSString stringWithFormat:@"%+.2f dB", ganhoDoAlbum]);
+            por(@"REPLAYGAIN_ALBUM_PEAK", [NSString stringWithFormat:@"%.8f", picoDoAlbum]);
+        }
+
+        NSString *base = [NSString stringWithFormat:@"%02ld %@", numeroNoDisco, ZPNomeDeFicheiro(titulo)];
+        NSString *caminho = [pastaDoDisco stringByAppendingPathComponent:[base stringByAppendingPathExtension:@"flac"]];
+        for (int n = 2; [[NSFileManager defaultManager] fileExistsAtPath:caminho]; ++n) {
+            caminho = [pastaDoDisco stringByAppendingPathComponent:[NSString stringWithFormat:@"%@ (%d).flac", base, n]];
+        }
+        long long W = larguras[k];
+        uint32_t *x = malloc(sizeof(uint32_t) * (size_t)W);
+        float *buf = malloc(sizeof(float) * 2 * (size_t)W);
+        ZPLerDoDisco(audios, palavras, tramas, inicios, nf, inicios[k] + desvio, W, x);
+        ZPPalavrasParaFloat(x, W, buf);
+        free(x);
+        ZPGravacao g = { buf, W, 44100.0 };
+        NSString *falha = nil;
+        BOOL bem = ZPEscreverFLAC(caminho, &g, NULL, 0, 0, W, 16, et, capa, &falha);
+        free(buf);
+        if (bem) ++escritas;
+        long c1 = [f[@"ar1"] longValue], c2 = [f[@"ar2"] longValue];
+        NSString *verificacao = [f[@"silencio"] boolValue] ? @"silêncio digital, nada a verificar"
+                              : !somasAR ? @"sem AccurateRip"
+                              : !somasAR[k].count ? @"o AccurateRip não tem somas desta faixa"
+                              : (c1 || c2) ? [NSString stringWithFormat:@"AccurateRip, confiança %ld na v1 e %ld na v2", c1, c2]
+                              : @"NÃO coincide com o AccurateRip";
+        NSString *ganhoDaFaixa = sonoridade > kZPSemSonoridade ? [NSString stringWithFormat:@"%+.2f dB", ganho] : @"sem ReplayGain de faixa";
+        [linhas addObject:[NSString stringWithFormat:@"  %@  %@; %@; %@%@", caminho.lastPathComponent, ZPTempo(W, 44100.0),
+                           verificacao, ganhoDaFaixa, bem ? @"" : [NSString stringWithFormat:@"  — FALHOU: %@", falha]]];
+    }
+
+    // A zona antes da faixa 1, se o disco a tiver e não for silêncio: às vezes
+    // esconde uma faixa. Vai como «00», tal como o leitor a deu.
+    const uint32_t *antes = NULL;
+    long long nAntes = 0;
+    NSData *dAntes = ZPAudioDoWAV([pastaDosWAV URLByAppendingPathComponent:@"faixa00.wav"], &antes, &nAntes);
+    BOOL comSomAntes = NO;
+    for (long long i = 0; dAntes && i < nAntes && !comSomAntes; ++i) if (antes[i]) comSomAntes = YES;
+    if (comSomAntes) {
+        float *buf = malloc(sizeof(float) * 2 * (size_t)nAntes);
+        ZPPalavrasParaFloat(antes, nAntes, buf);
+        ZPGravacao g = { buf, nAntes, 44100.0 };
+        NSString *caminho = [pastaDoDisco stringByAppendingPathComponent:@"00 Antes da faixa 1.flac"];
+        NSArray *et = @[ @[ @"ARTIST", artistaDoAlbum ], @[ @"ALBUMARTIST", artistaDoAlbum ], @[ @"ALBUM", nomeDoAlbum ],
+                         @[ @"TITLE", @"Antes da faixa 1" ], @[ @"TRACKNUMBER", @"00" ], @[ @"CDDB", cddb ] ];
+        NSString *falha = nil;
+        BOOL bem = ZPEscreverFLAC(caminho, &g, NULL, 0, 0, nAntes, 16, et, capa, &falha);
+        free(buf);
+        [linhas insertObject:[NSString stringWithFormat:@"  %@  %@; tem som: talvez uma faixa escondida; sem correcção do desvio nem verificação%@",
+                              caminho.lastPathComponent, ZPTempo(nAntes, 44100.0), bem ? @"" : [NSString stringWithFormat:@"  — FALHOU: %@", falha]]
+                     atIndex:0];
+    }
+    libertar();
+
+    // 7. O relatório.
+    NSString *ar;
+    if (!somasAR) {
+        ar = arRespondeu ? @"AccurateRip: o disco não está na base; nada verificado."
+                         : @"AccurateRip: não respondeu; nada verificado.";
+    } else {
+        ar = [NSString stringWithFormat:@"AccurateRip: %lu de %lu faixas coincidem%@%@.", (unsigned long)verificadas, (unsigned long)comAR,
+              confianca ? [NSString stringWithFormat:@" (confiança até %ld)", confianca] : @"",
+              mudas ? [NSString stringWithFormat:@"; mais %lu de silêncio digital", (unsigned long)mudas] : @""];
+    }
+    NSString *notaDoDesvio = [NSString stringWithFormat:@"Desvio de leitura do leitor%@: %+lld amostras, %@.",
+                              leitor.length ? [NSString stringWithFormat:@" (%@)", leitor] : @"", desvio, deOnde];
+    NSString *notaDoGanho = jaTinha
+        ? @"ReplayGain de álbum não escrito: a pasta já tinha FLAC; corre «rsgain easy -p zp» na pasta depois de as juntar"
+        : sonoridadeDoAlbum > kZPSemSonoridade ? [NSString stringWithFormat:@"ReplayGain do álbum %+.2f dB, pico verdadeiro %.6f", ganhoDoAlbum, picoDoAlbum]
+        : @"Sem ReplayGain de álbum (silêncio)";
+    [rel addObject:[NSString stringWithFormat:@"%@ — %@: %lu de %lu faixas, 16 bits, AccurateRip %lu de %lu",
+                    artistaDoAlbum, nomeDoAlbum, (unsigned long)escritas, (unsigned long)nf, (unsigned long)verificadas, (unsigned long)comAR]];
+    [rel addObject:@""];
+    [rel addObject:[NSString stringWithFormat:@"CD: CDDB %@, MusicBrainz %@.", cddb, discid ?: @"(sem identificador)"]];
+    [rel addObject:comNomes
+        ? [NSString stringWithFormat:@"Edição: %@%@%@%@%@, disco %ld de %ld.", edicao[@"id"],
+           ZPOuNada(edicao[@"country"]) ? [@", " stringByAppendingString:edicao[@"country"]] : @"",
+           ZPOuNada(edicao[@"date"]) ? [@", " stringByAppendingString:edicao[@"date"]] : @"",
+           editora ? [@", " stringByAppendingString:editora] : @"", catalogo ? [@" " stringByAppendingString:catalogo] : @"",
+           posicao, discos]
+        : @"Edição: nenhuma (o MusicBrainz não conhece o disco, ou não se escolheu); nomes por pôr."];
+    [rel addObject:[NSString stringWithFormat:@"Catálogo da Apple: %@.", albumDoCatalogo
+                    ? [NSString stringWithFormat:@"%@ (loja %@), género %@", albumDoCatalogo[@"collectionId"], albumDoCatalogo[@"loja"], genero ?: @"nenhum"]
+                    : @"não encontrado; sem GENRE"]];
+    if (disco[@"extraccao"]) [rel addObject:disco[@"extraccao"]];
+    [rel addObject:notaDoDesvio];
+    [rel addObject:ar];
+    [rel addObject:[NSString stringWithFormat:@"%@.%@", notaDoGanho, notaDaCapa]];
+    if (notasDosWAV.count) { [rel addObject:@"Os WAV:"]; [rel addObjectsFromArray:notasDosWAV]; }
+    [rel addObjectsFromArray:linhas];
+    if (erudita) [rel addObject:@"Erudita: os compositores e intérpretes vêm do MusicBrainz e têm de ser revistos (convenção da fonoteca)."];
+    NSString *doRiporinador = [NSString stringWithContentsOfURL:[pastaDosWAV URLByAppendingPathComponent:@"riporinador.txt"]
+                                                       encoding:NSUTF8StringEncoding error:NULL];
+    if (doRiporinador.length) {
+        [rel addObject:@""];
+        [rel addObject:@"Relatório do riporinador:"];
+        [rel addObject:doRiporinador];
+    }
+    NSString *relatorio = [[rel componentsJoinedByString:@"\n"] stringByAppendingString:@"\n"];
+    NSURL *destino = [NSURL fileURLWithPath:[pastaDoDisco stringByAppendingPathComponent:@"Processamento.txt"]];
+    for (int n = 2; [[NSFileManager defaultManager] fileExistsAtPath:destino.path]; ++n) {
+        destino = [NSURL fileURLWithPath:[pastaDoDisco stringByAppendingPathComponent:[NSString stringWithFormat:@"Processamento (%d).txt", n]]];
+    }
+    [relatorio writeToURL:destino atomically:YES encoding:NSUTF8StringEncoding error:NULL];
+    if (pastasEscritas) *pastasEscritas = escritas ? @[ pasta ] : @[];
+    return relatorio;
+}
+
+void ZPProcessarCD(NSURL *pastaDosWAV, NSDictionary *disco, NSDictionary *edicao,
+                   void (^concluido)(NSArray<NSURL *> *pastas, NSString *relatorio)) {
+    dispatch_async(ZPFilaDoProcessamento(), ^{
+        @autoreleasepool {
+            NSArray<NSURL *> *pastas = nil;
+            NSString *relatorio = ZPProcessarCDAgora(pastaDosWAV, disco, edicao, [NSURL fileURLWithPath:@"/var/tmp" isDirectory:YES], &pastas);
+            NSLog(@"[CD] %@", relatorio);
             if (concluido) {
                 dispatch_async(dispatch_get_main_queue(), ^{ concluido(pastas, relatorio); });
             }

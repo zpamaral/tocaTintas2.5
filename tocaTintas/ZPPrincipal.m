@@ -66,6 +66,7 @@ SOFTWARE.
 #import "ZPDescobertas.h"   // A janela «A seguir»: a fila da estação
 #import "ZPOrigens.h"       // A janela «Origens»: as regras de origem das estações
 #import "ZPContagens.h"     // A janela «Contagens»: a vista audicoes_locais da fonoteca
+#import "ZPImportarCD.h"    // Reprodução ▸ Processar CD…: o riporinador e os FLAC
 #import "ZPLeitorEspacial.h"   // O leitor com áudio espacial, para a saída em Bluetooth
 
 #define NUM_BUFFERS 3  // Three is typically a good number for real-time audio playback
@@ -5873,6 +5874,19 @@ static NSMutableDictionary<NSString *, NSArray<NSString *> *> *ZPLerInfoDaEstaca
 
 // As audições da fonoteca (a vista audicoes_locais), numa janela que se relê
 // sozinha e não deixa a base presa.
+// O CD inserido, pelo riporinador, até aos FLAC em /var/tmp (ver ZPImportarCD).
+// A tocar do CD, pára primeiro: duas leituras ao mesmo tempo atrasam as duas.
+- (IBAction)processarCD:(id)sender {
+    ZPImportarCD *importar = [ZPImportarCD partilhado];
+    if (importar.ocupado) { [importar showWindow:nil]; return; }
+    NSURL *volume = [ZPImportarCD volumeDoCD];
+    if (!volume) return;
+    if (self.cdVolumeURL && [self caminhoEhDoCD:self.currentTrackURL.path] && [self scriptPlayerState] != 'TtSs') {
+        [self carregarNaTecla:ZPTeclaParar];
+    }
+    [importar processarCD:volume];
+}
+
 - (IBAction)mostrarContagens:(id)sender {
     NSString *base = [[self loadSongsDirectoryPath] stringByAppendingPathComponent:@".fonoteca.sqlite"];
     if (!self.janelaDasContagens) self.janelaDasContagens = [[ZPContagens alloc] initComBase:base];
@@ -6047,6 +6061,7 @@ typedef NS_ENUM(NSInteger, ZPTecla) {
         return [self haEstacaoCorrente];
     }
     if (item.action == @selector(guardarEstacaoComo:)) return [self haEstacaoCorrente];
+    if (item.action == @selector(processarCD:)) return [ZPImportarCD partilhado].ocupado || [ZPImportarCD volumeDoCD] != nil;
     return YES;
 }
 
@@ -6177,6 +6192,13 @@ typedef NS_ENUM(NSInteger, ZPTecla) {
         }
         [menu addItem:item];
     }
+    // Processar CD…, logo por baixo do Gravar: a outra maneira de trazer
+    // música para a fonoteca.
+    NSMenuItem *processarCD = [[NSMenuItem alloc] initWithTitle:NSLocalizedString(@"cd_menu", @"Processar CD…")
+                                                         action:@selector(processarCD:) keyEquivalent:@""];
+    processarCD.target = self;
+    NSInteger depoisDoGravar = [menu indexOfItemWithTag:ZPTeclaGravar];
+    if (depoisDoGravar >= 0) [menu insertItem:processarCD atIndex:depoisDoGravar + 1];
     menu.delegate = self;
     NSMenuItem *criar = [[NSMenuItem alloc] initWithTitle:NSLocalizedString(@"station_create_menu", @"Criar estação")
                                                    action:@selector(criarEstacao:) keyEquivalent:@""];

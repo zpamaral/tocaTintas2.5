@@ -303,3 +303,31 @@
 "origins_none" = "Nenhuma";
 "origins_hint_music_artists" = "Artistas que só existem no Música. A origem vem do género que o Música lhes dá (ver o separador ao lado), a não ser que a escolha aqui; «Nenhuma» deixa-os fora de qualquer estação restrita.";
 "origins_hint_music_genres" = "A origem que cada género do Música dá às faixas cujo artista não tem ficheiros. Os artistas com ficheiros ficam com a origem das etiquetas deles.";
+
+/* Processar CD */
+"cd_menu" = "Processar CD…";
+"cd_title" = "Processar CD";
+"cd_identifying" = "A identificar o disco…";
+"cd_starting" = "A preparar o leitor…";
+"cd_ripping" = "A extrair: %d %% (faixa %ld de %ld)";
+"cd_rereading" = "A reler os sectores difíceis…";
+"cd_waiting_choice" = "Extraído; à espera da escolha da edição.";
+"cd_processing" = "A verificar e a codificar…";
+"cd_choose" = "Há várias edições deste disco. Qual é a tua?";
+"cd_use" = "Usar esta edição";
+"cd_cancel" = "Cancelar";
+"cd_close" = "Fechar";
+"cd_show" = "Mostrar no Finder";
+"cd_unknown" = "O MusicBrainz não conhece este disco: os nomes ficam por pôr.";
+"cd_no_answer" = "O MusicBrainz não respondeu: os nomes ficam por pôr.";
+"cd_no_audio" = "Este disco não tem faixas de áudio.";
+"cd_no_helper" = "A aplicação não traz o riporinador.";
+"cd_launch_failed" = "Não consegui lançar o riporinador: %@";
+"cd_rip_failed" = "A extracção falhou (estado %d): %@ Os ficheiros ficam em %@.";
+"cd_kept" = "Os WAV ficam em %@.";
+"cd_col_title" = "Título";
+"cd_col_country" = "País";
+"cd_col_date" = "Data";
+"cd_col_label" = "Editora";
+"cd_col_catno" = "N.º de catálogo";
+"cd_col_format" = "Formato";
