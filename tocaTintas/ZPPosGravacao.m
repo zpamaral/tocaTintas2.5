@@ -2158,6 +2158,7 @@ NSString *ZPProcessarCDAgora(NSURL *pastaDosWAV, NSDictionary *disco, NSDictiona
     NSArray<NSDictionary<NSNumber *, NSNumber *> *> *somasAR = ZPSomasNoAccurateRip(offsets, leadout, &arRespondeu);
     const long long M = kZPDesvioMaximoDoLeitor, janela = 2 * M + 1;
     NSMutableDictionary<NSNumber *, NSNumber *> *peso = [NSMutableDictionary dictionary];   // desvio → confiança somada
+    NSMutableDictionary<NSNumber *, NSMutableIndexSet *> *faixasEm = [NSMutableDictionary dictionary];   // desvio → faixas que coincidem
     uint32_t *somas = malloc(sizeof(uint32_t) * (size_t)janela);
     for (NSUInteger k = 0; somasAR && k < nf; ++k) {
         NSDictionary<NSNumber *, NSNumber *> *alvo = somasAR[k];
@@ -2171,18 +2172,51 @@ NSString *ZPProcessarCDAgora(NSURL *pastaDosWAV, NSDictionary *disco, NSDictiona
             NSNumber *conf = alvo[@(somas[s])];
             if (conf && conf.longValue > [daqui[@(s - M)] longValue]) daqui[@(s - M)] = conf;
         }
-        for (NSNumber *o in daqui) peso[o] = @([peso[o] longValue] + daqui[o].longValue);
+        for (NSNumber *o in daqui) {
+            peso[o] = @([peso[o] longValue] + daqui[o].longValue);
+            if (!faixasEm[o]) faixasEm[o] = [NSMutableIndexSet indexSet];
+            [faixasEm[o] addIndex:k];
+        }
         free(x);
     }
     free(somas);
     NSString *leitor = disco[@"leitor"] ?: @"";
     NSDictionary *guardados = [[NSUserDefaults standardUserDefaults] dictionaryForKey:@"ZPDesvioDosLeitoresCD"] ?: @{};
-    NSNumber *melhor = nil;
-    for (NSNumber *o in peso) if (!melhor || peso[o].longValue > peso[melhor].longValue) melhor = o;
-    // Sem nenhuma v1 a bater: o disco pode ter só somas v2 na base (as
-    // extracções mais recentes só mandam essas). A mesma procura, faixa a
-    // faixa, pelas candidatas de ZPProcurarPelaV2.
-    for (NSUInteger k = 0; !melhor && somasAR && k < nf; ++k) {
+    // O desvio do leitor é dele, mas um disco pode coincidir também noutro:
+    // as prensagens de um mesmo CD têm muitas vezes o som umas dezenas de
+    // amostras ao lado, e a mais comum pode ter mais confiança do que a nossa.
+    // Por isso cada leitor guarda votos (desvio → discos em que foi o
+    // escolhido), e o desvio lembrado, o mais votado, ganha sempre que o disco
+    // verifique tantas faixas como o melhor, mesmo com menos confiança.
+    // Senão fica o que verifica mais faixas (no empate, o de mais confiança),
+    // e o voto só conta se o disco não contradisser o lembrado: um disco em
+    // que ele verifica menos faixas é de outra prensagem e não vota.
+    NSMutableDictionary<NSString *, NSNumber *> *votos = [NSMutableDictionary dictionary];
+    id doLeitor = leitor.length ? guardados[leitor] : nil;
+    if ([doLeitor isKindOfClass:[NSDictionary class]]) {
+        for (id d in doLeitor) if ([doLeitor[d] isKindOfClass:[NSNumber class]]) votos[[d description]] = doLeitor[d];
+    } else if ([doLeitor isKindOfClass:[NSNumber class]]) {
+        votos[[doLeitor stringValue]] = @1;
+    }
+    NSString *maisVotado = nil;
+    for (NSString *d in votos) if (!maisVotado || votos[d].longValue > votos[maisVotado].longValue) maisVotado = d;
+    NSNumber *lembrado = maisVotado ? @(maisVotado.longLongValue) : nil;
+    NSNumber *(^escolher)(void) = ^NSNumber *{
+        NSNumber *m = nil;
+        for (NSNumber *o in peso) {
+            NSUInteger n = faixasEm[o].count, nm = m ? faixasEm[m].count : 0;
+            if (!m || n > nm || (n == nm && peso[o].longValue > peso[m].longValue)) m = o;
+        }
+        if (lembrado && peso[lembrado] && faixasEm[lembrado].count >= faixasEm[m].count) return lembrado;
+        return m;
+    };
+    NSNumber *melhor = escolher();
+    // Sem nenhuma v1 a bater, ou sem bater no desvio lembrado: o disco (ou a
+    // nossa prensagem) pode ter só somas v2 na base, porque as extracções mais
+    // recentes só mandam essas. A mesma procura, faixa a faixa, pelas
+    // candidatas de ZPProcurarPelaV2.
+    const BOOL procurarPelaV2 = !melhor || (lembrado && !peso[lembrado]);
+    for (NSUInteger k = 0; procurarPelaV2 && somasAR && k < nf; ++k) {
         NSDictionary<NSNumber *, NSNumber *> *alvo = somasAR[k];
         if (!alvo.count || !audios[k].length) continue;
         long long W = larguras[k];
@@ -2192,23 +2226,41 @@ NSString *ZPProcessarCDAgora(NSURL *pastaDosWAV, NSDictionary *disco, NSDictiona
         ZPProcurarPelaV2(x, kZPMargem - M, W, k == 0, k + 1 == nf, janela, alvo, ^(long long s, long conf) {
             if (conf > [daqui[@(s - M)] longValue]) daqui[@(s - M)] = @(conf);
         });
-        for (NSNumber *o in daqui) peso[o] = @([peso[o] longValue] + daqui[o].longValue);
+        for (NSNumber *o in daqui) {
+            peso[o] = @([peso[o] longValue] + daqui[o].longValue);
+            if (!faixasEm[o]) faixasEm[o] = [NSMutableIndexSet indexSet];
+            [faixasEm[o] addIndex:k];
+        }
         free(x);
     }
-    if (!melhor) for (NSNumber *o in peso) if (!melhor || peso[o].longValue > peso[melhor].longValue) melhor = o;
+    if (procurarPelaV2) melhor = escolher();
     long long desvio = 0;
     NSString *deOnde;
     if (melhor) {
         desvio = melhor.longLongValue;
-        deOnde = @"medido neste disco";
-        if (leitor.length) {
+        NSMutableArray<NSString *> *outros = [NSMutableArray array];
+        for (NSNumber *o in [peso.allKeys sortedArrayUsingSelector:@selector(compare:)])
+            if (![o isEqualToNumber:melhor] && !(lembrado && [o isEqualToNumber:lembrado]))
+                [outros addObject:[NSString stringWithFormat:@"%+lld", o.longLongValue]];
+        const BOOL eOLembrado = lembrado && [melhor isEqualToNumber:lembrado];
+        NSString *como = eOLembrado ? @"o deste leitor, confirmado neste disco"
+                       : lembrado && peso[lembrado]
+                         ? [NSString stringWithFormat:@"medido neste disco; o deste leitor (%+lld) só verifica %lu faixas, e este %lu, por ser outra prensagem",
+                            lembrado.longLongValue, (unsigned long)faixasEm[lembrado].count, (unsigned long)faixasEm[melhor].count]
+                       : @"medido neste disco";
+        deOnde = [NSString stringWithFormat:@"%@%@", como,
+                  outros.count ? [NSString stringWithFormat:@"; também coincide a %@, outra prensagem",
+                                  [outros componentsJoinedByString:@", "]] : @""];
+        if (leitor.length && (eOLembrado || !lembrado || !peso[lembrado])) {
+            votos[melhor.stringValue] = @([votos[melhor.stringValue] longValue] + 1);
             NSMutableDictionary *novos = [guardados mutableCopy];
-            novos[leitor] = melhor;
+            novos[leitor] = votos;
             [[NSUserDefaults standardUserDefaults] setObject:novos forKey:@"ZPDesvioDosLeitoresCD"];
         }
-    } else if (leitor.length && [guardados[leitor] isKindOfClass:[NSNumber class]]) {
-        desvio = [guardados[leitor] longLongValue];
-        deOnde = @"o deste leitor, medido noutro disco";
+    } else if (lembrado) {
+        desvio = lembrado.longLongValue;
+        deOnde = [NSString stringWithFormat:@"o deste leitor, medido em %ld disco%s", votos[maisVotado].longValue,
+                  votos[maisVotado].longValue == 1 ? "" : "s"];
     } else {
         deOnde = @"desconhecido: as faixas vão como o leitor as deu, sem correcção";
     }
