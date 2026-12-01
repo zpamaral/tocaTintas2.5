@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>CD de áudio — tocaTintas</title>
 <meta name="description" content="Quando se mete um CD, o tocaTintas pergunta se o deve tocar. Se sim, as faixas do disco passam a ser a lista em vigor, como uma lista M3U, e Sair do modo corrente volta à fonoteca.">
-<meta name="keywords" content="O arranque do leitor, CD, disco, MusicBrainz, gnudb, freedb, ejectar, cddafs">
+<meta name="keywords" content="O arranque do leitor, Processar CD…, CD, disco, MusicBrainz, gnudb, freedb, ejectar, cddafs">
 <meta name="robots" content="index, anchors">
 <link rel="stylesheet" href="estilo.css">
 </head>
@@ -24,6 +24,17 @@
 <p>As respostas da internet ficam guardadas, e cada disco só se pede uma vez. O ganho ReplayGain vem sempre da fonoteca, quando o álbum lá está.</p>
 <a name="cd-de-audio-o-arranque-do-leitor"></a><h3 id="cd-de-audio-o-arranque-do-leitor">O arranque do leitor</h3>
 <p>O <strong>cddafs</strong> do macOS não guarda cache, e duas leituras simultâneas atrasam-se uma à outra. Ao arrancar, o leitor físico fica parado entre 4 e 6 segundos. Durante esse tempo a janela diz «A preparar o leitor de CD…». Não é uma falha.</p>
+<a name="cd-de-audio-processar-cd"></a><h3 id="cd-de-audio-processar-cd">Processar CD…</h3>
+<p>No menu <strong>Reprodução</strong>, por baixo de <strong>Gravar</strong>, <strong>Processar CD…</strong> extrai o CD inserido para FLAC verificado pelo AccurateRip e deixa-o em <code>/var/tmp/</code><em>Artista</em><code>/</code><em>Álbum</em><code>/</code>, como as gravações, à espera de aprovação. Só está activo com um CD de áudio no leitor. Se o tocaTintas estiver a tocar o CD, pára primeiro.</p>
+<ol>
+<li><strong>Extracção.</strong> O <a href="https://sim.zpsou.eu/~amaral/riporinador/riporinador.html">riporinador</a>, que vem dentro da aplicação, lê o disco para uma pasta só sua, <code>/var/tmp/tocaTintas-CD-</code><em>CDDB</em><code>-</code><em>data</em>: um WAV por faixa e outro com o que houver antes da faixa 1. Cada sector duvidoso relê-se até 12 vezes. A janela mostra o progresso. Quando as faixas já estão todas escritas e a extracção continua, o riporinador está a reler os sectores difíceis.</li>
+<li><strong>Edição.</strong> Ao mesmo tempo, o tocaTintas procura o disco no MusicBrainz pelo disc ID. Com uma só edição, segue sozinho. Com várias, a janela cresce e mostra-as, com o país, a data, a editora, o número de catálogo, o formato e a capa, e espera pela escolha enquanto a extracção continua. Sem o disco no MusicBrainz, os nomes ficam por pôr.</li>
+<li><strong>Desvio do leitor.</strong> Cada leitor lê umas amostras ao lado do sítio certo. O tocaTintas mede esse desvio pelo AccurateRip, no próprio disco, deslizando as faixas até 2000 amostras para cada lado, e escreve-as já corrigidas, como o EAC. O desvio fica guardado para cada modelo de leitor e serve para os discos que o AccurateRip não tem.</li>
+<li><strong>Verificação.</strong> Cada faixa compara-se com as somas v1 e v2 do AccurateRip. Há discos que a base só tem em v2, porque as extracções mais recentes só mandam essas. Nesses, o desvio procura-se pela v2.</li>
+<li><strong>FLAC e etiquetas.</strong> Os FLAC são de 16 bits, com as etiquetas da edição do MusicBrainz (títulos, créditos, editora, número de catálogo, código de barras, ISRC e identificadores), o CDDB, o disc ID, o género do catálogo da Apple e o ReplayGain, com referência de −18 LUFS e pico verdadeiro. A capa é a do catálogo da Apple, a 600 px, ou, fora dele, a do Cover Art Archive. Numa edição de vários discos, cada um vai para <code>CD01</code>, <code>CD02</code>… O que houver antes da faixa 1, se tiver som, sai como faixa «00».</li>
+</ol>
+<p>O relatório fica na pasta do álbum, em <code>Processamento.txt</code>, com o do riporinador no fim. O resumo diz quantas faixas coincidem com o AccurateRip e, se a extracção perdeu alguma coisa, quanto: sectores inteiros, ou octetos que nenhuma leitura deu limpos. Octetos perdidos sempre nos mesmos sectores, de uma extracção para a outra, são defeito do disco e não do leitor. Os WAV apagam-se no fim, se todas as faixas saíram e nenhum sector se perdeu. Senão ficam, e a janela diz onde. <strong>Cancelar</strong> pára a extracção e apaga os WAV. Fechar a janela não cancela nada.</p>
+<p>O género da Apple nem sempre serve (para a Amália dá «Pop»), e um disco fora do catálogo fica sem ele. Convém rever a GENRE antes de passar o álbum para a fonoteca.</p>
 </main>
 <nav class="percurso fim"><span><a href="estacao.html">◂ Estação</a></span><span><a href="index.html">Temas</a></span><span><a href="caminho-do-som.html">O caminho do som ▸</a></span></nav>
 </div>

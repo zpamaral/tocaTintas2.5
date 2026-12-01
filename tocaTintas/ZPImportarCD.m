@@ -205,6 +205,10 @@ static NSTextField *ZPRotulo(CGFloat tamanho, BOOL negrito) {
     self.cabecalho = ZPRotulo(14, YES);
     self.estado = ZPRotulo(12, NO);
     self.estado.textColor = [NSColor secondaryLabelColor];
+    // Até duas linhas: no fim, a verificação numa e a perda ou os WAV guardados na outra.
+    self.estado.maximumNumberOfLines = 2;
+    self.estado.lineBreakMode = NSLineBreakByWordWrapping;
+    self.estado.cell.truncatesLastVisibleLine = YES;
     self.barra = [[ZPBarraDeProgresso alloc] initWithFrame:NSZeroRect];
 
     NSTableView *t = [[NSTableView alloc] initWithFrame:NSZeroRect];
@@ -249,7 +253,7 @@ static NSTextField *ZPRotulo(CGFloat tamanho, BOOL negrito) {
 
 // Pequena enquanto extrai; maior, com a lista e a capa, enquanto se escolhe.
 - (void)disporComTabela:(BOOL)comTabela {
-    const CGFloat largura = 600, altura = comTabela ? 420 : 150, m = 20;
+    const CGFloat largura = 600, altura = comTabela ? 436 : 166, m = 20;
     NSRect antes = self.window.frame;
     NSRect novo = [self.window frameRectForContentRect:NSMakeRect(0, 0, largura, altura)];
     novo.origin = NSMakePoint(NSMinX(antes), NSMaxY(antes) - NSHeight(novo));   // o topo fica onde estava
@@ -257,8 +261,8 @@ static NSTextField *ZPRotulo(CGFloat tamanho, BOOL negrito) {
     CGFloat y = altura - m - 20;
     self.cabecalho.frame = NSMakeRect(m, y, largura - 2 * m, 20);
     y -= 22;
-    self.estado.frame = NSMakeRect(m, y, largura - 2 * m, 18);
-    y -= 16;
+    self.estado.frame = NSMakeRect(m, y - 16, largura - 2 * m, 34);
+    y -= 32;
     self.barra.frame = NSMakeRect(m, y, largura - 2 * m, 8);
     const CGFloat lado = 140, baixo = 56;
     self.rolo.hidden = self.imagem.hidden = !comTabela;
@@ -672,10 +676,16 @@ static NSTextField *ZPRotulo(CGFloat tamanho, BOOL negrito) {
     self.fase = ZPFaseFeito;
     self.pastasFeitas = pastas;
     NSArray<NSString *> *linhas = [relatorio componentsSeparatedByString:@"\n"];
-    self.cabecalho.stringValue = linhas.firstObject ?: @"";
+    // No cabeçalho, o resumo sem a perda, que vai para a segunda linha do
+    // estado (não cabia: ficava cortada no fim); inteiro na dica.
+    NSString *resumo = linhas.firstObject ?: @"", *perda = self.disco[@"perda"];
+    self.cabecalho.toolTip = resumo;
+    if (perda && [resumo hasSuffix:[@", " stringByAppendingString:perda]])
+        resumo = [resumo substringToIndex:resumo.length - perda.length - 2];
+    self.cabecalho.stringValue = resumo;
     NSString *ar = @"";
     for (NSString *l in linhas) if ([l hasPrefix:@"AccurateRip:"]) { ar = l; break; }
-    if (self.disco[@"perda"]) ar = [NSString stringWithFormat:@"%@ %@: %@.", ar, NSLocalizedString(@"cd_loss", @"Extracção"), self.disco[@"perda"]];
+    if (perda) ar = [NSString stringWithFormat:@"%@\n%@: %@.", ar, NSLocalizedString(@"cd_loss", @"Extracção"), perda];
     // Os WAV só se apagam com todas as faixas escritas e nada perdido.
     NSUInteger falhas = 0;
     for (NSString *l in linhas) if ([l containsString:@"— FALHOU"] || [l hasPrefix:@"  -- faixa"]) ++falhas;
@@ -684,7 +694,7 @@ static NSTextField *ZPRotulo(CGFloat tamanho, BOOL negrito) {
         [[NSFileManager defaultManager] removeItemAtURL:self.pasta error:NULL];
         self.estado.stringValue = ar;
     } else {
-        self.estado.stringValue = [NSString stringWithFormat:@"%@ %@", ar,
+        self.estado.stringValue = [NSString stringWithFormat:@"%@%@%@", ar, perda ? @" " : @"\n",
                                    [NSString stringWithFormat:NSLocalizedString(@"cd_kept", @"Os WAV ficam em %@."), self.pasta.path]];
     }
     self.barra.doubleValue = 100.0;

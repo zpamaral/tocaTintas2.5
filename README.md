@@ -84,7 +84,7 @@ Além disso, faz uma série de ajustes de som:
 - crossfeed com os perfis do [bs2b](https://bs2b.sourceforge.net/) e equalização [AutoEQ](https://github.com/jaakkopasanen/AutoEq) para os auriculares, pelo [CamillaDSP](https://github.com/HEnquist/camilladsp);
 - áudio espacial nos AirPods, com o tocaTintas integrado no «A tocar» do sistema e comandado pelas hastes dos AirPods e pelas teclas multimédia do teclado;
 - transmissão de áudio para receptores AirPlay e AirPlay 2, como o HomePod e a Apple TV;
-- leitura de CDs, com metadados ad hoc vindos do [MusicBrainz](https://musicbrainz.org/) e do [gnudb](https://gnudb.org/);
+- leitura de CDs, com metadados ad hoc vindos do [MusicBrainz](https://musicbrainz.org/) e do [gnudb](https://gnudb.org/), e extracção para FLAC verificada pelo [AccurateRip](https://www.accuraterip.com/);
 - contagem das audições numa base de dados da fonoteca (SQLite), que combina também o que se ouve na aplicação Música para produzir uma contagem integral da música independentemente da sua origem;
 - gravação do que o Mac tocar, bit a bit e à frequência do original, incluindo o Dolby Atmos binaural da aplicação Música;
 - um histograma de frequências em tempo real e sincronizado mesmo quando a reprodução é remota via AirPlay;
@@ -540,6 +540,20 @@ As respostas da internet ficam guardadas, e cada disco só se pede uma vez. O ga
 
 O **cddafs** do macOS não guarda cache, e duas leituras simultâneas atrasam-se uma à outra. Ao arrancar, o leitor físico fica parado entre 4 e 6 segundos. Durante esse tempo a janela diz «A preparar o leitor de CD…». Não é uma falha.
 
+### Processar CD…
+
+No menu **Reprodução**, por baixo de **Gravar**, **Processar CD…** extrai o CD inserido para FLAC verificado pelo AccurateRip e deixa-o em `/var/tmp/`*Artista*`/`*Álbum*`/`, como as gravações, à espera de aprovação. Só está activo com um CD de áudio no leitor. Se o tocaTintas estiver a tocar o CD, pára primeiro.
+
+1. **Extracção.** O [riporinador](../riporinador/riporinador.html), que vem dentro da aplicação, lê o disco para uma pasta só sua, `/var/tmp/tocaTintas-CD-`*CDDB*`-`*data*: um WAV por faixa e outro com o que houver antes da faixa 1. Cada sector duvidoso relê-se até 12 vezes. A janela mostra o progresso. Quando as faixas já estão todas escritas e a extracção continua, o riporinador está a reler os sectores difíceis.
+2. **Edição.** Ao mesmo tempo, o tocaTintas procura o disco no MusicBrainz pelo disc ID. Com uma só edição, segue sozinho. Com várias, a janela cresce e mostra-as, com o país, a data, a editora, o número de catálogo, o formato e a capa, e espera pela escolha enquanto a extracção continua. Sem o disco no MusicBrainz, os nomes ficam por pôr.
+3. **Desvio do leitor.** Cada leitor lê umas amostras ao lado do sítio certo. O tocaTintas mede esse desvio pelo AccurateRip, no próprio disco, deslizando as faixas até 2000 amostras para cada lado, e escreve-as já corrigidas, como o EAC. O desvio fica guardado para cada modelo de leitor e serve para os discos que o AccurateRip não tem.
+4. **Verificação.** Cada faixa compara-se com as somas v1 e v2 do AccurateRip. Há discos que a base só tem em v2, porque as extracções mais recentes só mandam essas. Nesses, o desvio procura-se pela v2.
+5. **FLAC e etiquetas.** Os FLAC são de 16 bits, com as etiquetas da edição do MusicBrainz (títulos, créditos, editora, número de catálogo, código de barras, ISRC e identificadores), o CDDB, o disc ID, o género do catálogo da Apple e o ReplayGain, com referência de −18 LUFS e pico verdadeiro. A capa é a do catálogo da Apple, a 600 px, ou, fora dele, a do Cover Art Archive. Numa edição de vários discos, cada um vai para `CD01`, `CD02`… O que houver antes da faixa 1, se tiver som, sai como faixa «00».
+
+O relatório fica na pasta do álbum, em `Processamento.txt`, com o do riporinador no fim. O resumo diz quantas faixas coincidem com o AccurateRip e, se a extracção perdeu alguma coisa, quanto: sectores inteiros, ou octetos que nenhuma leitura deu limpos. Octetos perdidos sempre nos mesmos sectores, de uma extracção para a outra, são defeito do disco e não do leitor. Os WAV apagam-se no fim, se todas as faixas saíram e nenhum sector se perdeu. Senão ficam, e a janela diz onde. **Cancelar** pára a extracção e apaga os WAV. Fechar a janela não cancela nada.
+
+O género da Apple nem sempre serve (para a Amália dá «Pop»), e um disco fora do catálogo fica sem ele. Convém rever a GENRE antes de passar o álbum para a fonoteca.
+
 <a id="caminho-do-som"></a>
 
 ## O caminho do som
@@ -786,7 +800,7 @@ Quando uma gravação pelo BlackHole acaba, o tocaTintas trata dela sozinho, a p
 
 1. **Rampas.** Ao arrancar e ao saltar de faixa, o Música sobe ou desce o volume durante cerca de 25 ms, junto ao silêncio. O tocaTintas mede essa curva no próprio ficheiro e desfá-la, mas só se todas as amostras voltarem à grelha de 16 ou de 24 bits, com erro abaixo de 0,01 LSB. Senão, a rampa fica como está, e o relatório diz porquê.
 2. **Cortes.** As fronteiras saem das durações do catálogo da Apple, somadas ao milissegundo, a partir de onde o Música diz que vai cada faixa: durante a gravação, o tocaTintas pergunta-lhe a posição de cinco em cinco segundos. A mediana dessas posições põe a cadeia de faixas no sítio, a umas dezenas de milissegundos. Um silêncio digital encostado a uma fronteira pode acertá-la. Uma posição que deixa de acompanhar o relógio é uma pausa ou um encravamento do Música: essa faixa tem um buraco e não sai, e as seguintes começam outra cadeia. As perguntas a que o Música responde mais devagar do que as vizinhas são acertadas pela demora, para não passarem por buracos. Sem catálogo, manda a marca do Música. O som perdido pelo caminho é descontado. Uma faixa a que falte o início ou o fim não sai, mas fica no relatório.
-3. **AccurateRip.** Muitos álbuns da Apple vêm do master do CD, e então a gravação coincide, amostra a amostra, com as cópias de CD da base do AccurateRip. Se houver faixas na grelha de 16 bits, o tocaTintas vai buscar ao MusicBrainz o TOC dos CDs da mesma obra e, ao AccurateRip, as somas de controlo de cada faixa. Depois desliza cada faixa até meio segundo para cada lado do corte que tinha, à procura de uma soma igual. Quando a encontra, a fronteira é a do CD, exacta, e o relatório diz quantas cópias confirmam cada faixa. As faixas que não coincidem ficam onde o TOC as põe, encostadas às vizinhas, e o relatório assinala-as. Sem coincidência nenhuma (um álbum só digital, uma remasterização, um CD que não está na base), os cortes ficam como estavam, sem verificação. As posições do Música e os silêncios chegam a errar a fronteira por mais de um décimo de segundo; o AccurateRip não.
+3. **AccurateRip.** Muitos álbuns da Apple vêm do master do CD, e então a gravação coincide, amostra a amostra, com as cópias de CD da base do AccurateRip. Se houver faixas na grelha de 16 bits, o tocaTintas vai buscar ao MusicBrainz o TOC dos CDs da mesma obra e, ao AccurateRip, as somas de controlo de cada faixa. Depois desliza cada faixa até meio segundo para cada lado do corte que tinha, à procura de uma soma igual. Se nenhuma soma v1 coincidir, a procura repete-se pela v2, para os discos que a base só tem nessa versão. Quando a encontra, a fronteira é a do CD, exacta, e o relatório diz quantas cópias confirmam cada faixa. As faixas que não coincidem ficam onde o TOC as põe, encostadas às vizinhas, e o relatório assinala-as. Sem coincidência nenhuma (um álbum só digital, uma remasterização, um CD que não está na base), os cortes ficam como estavam, sem verificação. As posições do Música e os silêncios chegam a errar a fronteira por mais de um décimo de segundo; o AccurateRip não.
 4. **FLAC.** Os FLAC são de 16 ou de 24 bits, conforme a grelha em que cada faixa cai. Uma faixa fora da grelha de 16 bits (por exemplo, com um som alheio somado à música) sai em 24 bits e não coincide com o AccurateRip, mas já não arrasta as outras. Quando a gravação é bit-exacta, os FLAC também o são, e o codificador confirma cada um, descodificando-o. Uma faixa em que nenhuma amostra chega a meio degrau da grelha de 16 bits é silêncio: o Música, quando a arranca do zero, põe-lhe ruído abaixo de um degrau, e no CD são zeros. Esse ruído não conta para o veredicto e é arredondado para zero.
 5. **Etiquetas.** Vêm do catálogo da Apple, da loja americana, que dá os géneros em inglês, como os da fonoteca. Quando há uma edição no MusicBrainz com o mesmo número de faixas e as mesmas durações, juntam-se os títulos dela, os ISRC, a editora e os identificadores. A capa é a do catálogo, a 600 px, ou, fora dele, a que o Música mostrava. Vai embutida em cada FLAC e também solta, em `albumart_backup/cover.jpg` ou `cover.png` dentro da pasta do álbum, conforme o formato em que veio, como nas pastas da fonoteca. O ReplayGain de faixa e de álbum segue a BS.1770, com referência a −18 LUFS. Uma faixa de silêncio não leva ReplayGain de faixa. Se a pasta já tinha faixas do álbum (uma faixa regravada), o ganho de álbum não se escreve, porque seria só o das faixas novas: o relatório lembra que se calcula com o `rsgain` depois de as juntar. A música erudita fica com as etiquetas da Apple, e o relatório lembra que têm de ser revistas.
 
@@ -940,7 +954,7 @@ A base de dados da fonoteca.
 
 **/var/tmp/**
 
-As gravações WAV (`Recording_`*UUID*`.wav`) e os rascunhos da TOC (`Recording_`*UUID*`.toc.json`), até o álbum ser aprovado.
+As gravações WAV (`Recording_`*UUID*`.wav`) e os rascunhos da TOC (`Recording_`*UUID*`.toc.json`), até o álbum ser aprovado, e as extracções de CD (`tocaTintas-CD-`*CDDB*`-`*data*`/`), até ao fim do processamento.
 
 **~/Library/Application Support/tocaTintas/**
 
@@ -974,6 +988,10 @@ A frequência que o BlackHole tinha antes de uma gravação a mudar. Só existe 
 
 A data da última verificação diária da fonoteca. A seguinte corre 20 horas depois, ou no arranque seguinte, se já tiver passado esse tempo. Apagá-la com `defaults delete` faz a verificação correr logo.
 
+**preferências, chave ZPDesvioDosLeitoresCD**
+
+O desvio de leitura medido para cada modelo de leitor de CD, em amostras. O **Processar CD…** usa-o nos discos que o AccurateRip não tem.
+
 **preferências, chave fonotecaPy**
 
 Outro caminho para o `fonoteca.py`, que por omissão é `/usr/local/bin/fonoteca.py`. Muda-se com `defaults write`.
@@ -984,7 +1002,7 @@ A página da faixa a tocar.
 
 **tocaTintas.app/Contents/Resources/**
 
-O **bs2b_bridge**, o **raop_play**, o **cava** e o **ListAudioDevices**, o **vectorizar** e o seu modelo (**clap_audio.mlmodelc**, 136 MB), o **tocaTintas.sdef**, que é o dicionário AppleScript, e o **tocaTintas.help**, o livro de ajuda com este manual.
+O **bs2b_bridge**, o **raop_play**, o **riporinador**, o **cava** e o **ListAudioDevices**, o **vectorizar** e o seu modelo (**clap_audio.mlmodelc**, 136 MB), o **tocaTintas.sdef**, que é o dicionário AppleScript, e o **tocaTintas.help**, o livro de ajuda com este manual.
 
 <a id="requisitos"></a>
 
