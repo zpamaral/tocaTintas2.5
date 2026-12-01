@@ -463,10 +463,23 @@ static NSTextField *ZPRotulo(CGFloat tamanho, BOOL negrito) {
     self.barra.doubleValue = 100.0;
     NSMutableDictionary *disco = [self.disco mutableCopy];
     disco[@"leitor"] = self.leitor ?: @"";
+    // O estado 0 só diz que nenhum sector se perdeu inteiro: octetos soltos
+    // sem uma única leitura limpa (um disco com defeito) também são perda, e
+    // só o relatório do riporinador os conta.
+    long octetos = 0;
+    NSString *relatorioDoRiporinador = [NSString stringWithContentsOfURL:[self.pasta URLByAppendingPathComponent:@"riporinador.txt"]
+                                                                encoding:NSUTF8StringEncoding error:NULL];
+    for (NSString *l in [relatorioDoRiporinador componentsSeparatedByString:@"\n"]) {
+        NSRange r = [l rangeOfString:@"octetos sem uma única leitura limpa:"];
+        if (r.location != NSNotFound) { octetos = [[l substringFromIndex:NSMaxRange(r)] integerValue]; break; }
+    }
+    NSString *perda = estado == 2 ? @"COM SECTORES PERDIDOS"
+                    : octetos > 0 ? [NSString stringWithFormat:@"%ld OCTETOS SEM LEITURA LIMPA", octetos] : nil;
+    if (perda) disco[@"perda"] = perda;
     disco[@"extraccao"] = [NSString stringWithFormat:@"Extracção: riporinador -N 12%@, %d min %02d s, %@.",
                            self.leitor.length ? [NSString stringWithFormat:@" no %@", self.leitor] : @"",
                            (int)(demora / 60), (int)fmod(demora, 60),
-                           estado == 0 ? @"sem sectores perdidos" : @"COM SECTORES PERDIDOS (ver o relatório do riporinador, no fim)"];
+                           perda ? [perda stringByAppendingString:@" (ver o relatório do riporinador, no fim)"] : @"sem perdas"];
     self.disco = disco;
     if (!self.escolhido) self.estado.stringValue = NSLocalizedString(@"cd_waiting_choice", @"Extraído; à espera da escolha da edição.");
     [self talvezProcessar];
@@ -658,6 +671,7 @@ static NSTextField *ZPRotulo(CGFloat tamanho, BOOL negrito) {
     self.cabecalho.stringValue = linhas.firstObject ?: @"";
     NSString *ar = @"";
     for (NSString *l in linhas) if ([l hasPrefix:@"AccurateRip:"]) { ar = l; break; }
+    if (self.disco[@"perda"]) ar = [NSString stringWithFormat:@"%@ %@: %@.", ar, NSLocalizedString(@"cd_loss", @"Extracção"), self.disco[@"perda"]];
     // Os WAV só se apagam com todas as faixas escritas e nada perdido.
     NSUInteger falhas = 0;
     for (NSString *l in linhas) if ([l containsString:@"— FALHOU"] || [l hasPrefix:@"  -- faixa"]) ++falhas;

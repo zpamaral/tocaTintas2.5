@@ -331,3 +331,4 @@
 "cd_col_label" = "Label";
 "cd_col_catno" = "Catalogue No.";
 "cd_col_format" = "Format";
+"cd_loss" = "Extraction";

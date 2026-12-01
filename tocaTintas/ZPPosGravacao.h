@@ -59,9 +59,10 @@ void ZPProcessarGravacao(NSURL *wav, void (^concluido)(NSArray<NSURL *> *pastas,
 ///
 /// `disco`: «offsets» (os Start Block das faixas de áudio, com os 150),
 /// «numeros», «leadout», «cddb», «discid», «suporte» (o disco na edição),
-/// «leitor» (o modelo, para lembrar o desvio) e «extraccao» (uma linha para o
-/// relatório). Sem `edicao`, os nomes ficam por pôr. O relatório vai para a
-/// pasta do disco como «Processamento.txt». Síncrona: nunca no thread principal.
+/// «leitor» (o modelo, para lembrar o desvio), «extraccao» (uma linha para o
+/// relatório) e, se a extracção perdeu alguma coisa, «perda» (vai para o
+/// resumo). Sem `edicao`, os nomes ficam por pôr. O relatório vai para a pasta
+/// do disco como «Processamento.txt». Síncrona: nunca no thread principal.
 NSString *ZPProcessarCDAgora(NSURL *pastaDosWAV, NSDictionary *disco, NSDictionary *edicao, NSURL *raiz,
                              NSArray<NSURL *> **pastas);
 

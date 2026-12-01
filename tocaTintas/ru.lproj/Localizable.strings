@@ -339,3 +339,4 @@
 "cd_col_label" = "Лейбл";
 "cd_col_catno" = "Номер по каталогу";
 "cd_col_format" = "Формат";
+"cd_loss" = "Извлечение";

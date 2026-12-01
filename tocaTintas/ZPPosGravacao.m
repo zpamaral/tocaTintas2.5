@@ -2468,8 +2468,9 @@ NSString *ZPProcessarCDAgora(NSURL *pastaDosWAV, NSDictionary *disco, NSDictiona
         ? @"ReplayGain de álbum não escrito: a pasta já tinha FLAC; corre «rsgain easy -p zp» na pasta depois de as juntar"
         : sonoridadeDoAlbum > kZPSemSonoridade ? [NSString stringWithFormat:@"ReplayGain do álbum %+.2f dB, pico verdadeiro %.6f", ganhoDoAlbum, picoDoAlbum]
         : @"Sem ReplayGain de álbum (silêncio)";
-    [rel addObject:[NSString stringWithFormat:@"%@ — %@: %lu de %lu faixas, 16 bits, AccurateRip %lu de %lu",
-                    artistaDoAlbum, nomeDoAlbum, (unsigned long)escritas, (unsigned long)nf, (unsigned long)verificadas, (unsigned long)comAR]];
+    [rel addObject:[NSString stringWithFormat:@"%@ — %@: %lu de %lu faixas, 16 bits, AccurateRip %lu de %lu%@",
+                    artistaDoAlbum, nomeDoAlbum, (unsigned long)escritas, (unsigned long)nf, (unsigned long)verificadas, (unsigned long)comAR,
+                    disco[@"perda"] ? [NSString stringWithFormat:@", %@", disco[@"perda"]] : @""]];
     [rel addObject:@""];
     [rel addObject:[NSString stringWithFormat:@"CD: CDDB %@, MusicBrainz %@.", cddb, discid ?: @"(sem identificador)"]];
     [rel addObject:comNomes
