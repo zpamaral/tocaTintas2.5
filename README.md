@@ -4,7 +4,7 @@
 
 tocaTintas 5.1.0 (Manual do utente)
 
-Novembro de 2026
+Dezembro de 2026
 
 ## Índice
 
