@@ -4653,6 +4653,25 @@ static NSDictionary *ZPExtraDaFaixaParaFonoteca(NSDictionary *disco, NSInteger n
     return uuid;
 }
 
+// «fonoteca.py ligar-disco <cddb>» (ver a identificação do CD), à espera dele:
+// fora do thread principal, que é onde o correrNaFonoteca acaba. Uns 1,5 s;
+// no máximo 30. YES se acabou bem.
+- (BOOL)ligarDiscoNaFonoteca:(NSString *)cddb {
+    if (NSThread.isMainThread || cddb.length == 0) return NO;
+    dispatch_semaphore_t acabou = dispatch_semaphore_create(0);
+    __block int resultado = -1;
+    NSTask *task = [self correrNaFonoteca:@[@"ligar-disco", cddb.lowercaseString] depois:^(int estado) {
+        resultado = estado;
+        dispatch_semaphore_signal(acabou);
+    }];
+    if (!task) return NO;
+    if (dispatch_semaphore_wait(acabou, dispatch_time(DISPATCH_TIME_NOW, 30 * NSEC_PER_SEC)) != 0) {
+        NSLog(@"[Fonoteca] O ligar-disco %@ não acabou em 30 s: o disco conta como estava.", cddb);
+        return NO;
+    }
+    return resultado == 0;
+}
+
 #pragma mark - Listas mistas
 
 // Numa lista (uma M3U8 ou uma estação) pode haver linhas que não são
@@ -6852,6 +6871,27 @@ static NSString *ZPDesescaparXmcd(NSString *s) {
             chave = chave ?: ZPChaveDeContagemDoCD(cddbDoDisco, n);
             if (chave) info[@"chave"] = chave;
             porFaixa[faixa.path] = info;
+        }
+
+        // Um disco sem pasta na fonoteca pode lá estar de outra maneira (uma
+        // gravação do Música, outra prensagem, uma cópia sem CDDB=…): o
+        // «fonoteca.py ligar-disco» funde as músicas que acabaram de se criar
+        // para ele nas versões locais certas, pelos critérios das faixas do
+        // Música, e as chaves passam a ser as dessas — a contagem que se vê é
+        // logo a do ficheiro. O Renascent, a 2-12-2026, contava do zero.
+        if (!pasta && cddbDoDisco.length && porFaixa.count && [self ligarDiscoNaFonoteca:cddbDoDisco]) {
+            for (NSURL *faixa in faixas) {
+                NSMutableDictionary *info = (NSMutableDictionary *)porFaixa[faixa.path];
+                NSInteger n = [info[@"numero"] integerValue];
+                NSString *uuid = [self musicaDaFaixa:n doCD:cddbDoDisco faixas:(NSInteger)faixas.count
+                                          uuidDoFlac:nil titulo:nil artista:nil album:nil
+                                               extra:ZPExtraDaFaixaParaFonoteca(dadosDoDisco, n, internet)];
+                NSString *chave = ZPChaveDaFonoteca(uuid);
+                if (!info || !chave || [chave isEqualToString:info[@"chave"]]) continue;
+                info[@"chave"] = chave;
+                NSNumber *contagem = [self contagemNaFonoteca:uuid];
+                if (contagem) contagensDaFonoteca[chave] = contagem;
+            }
         }
 
         // A capa, pela mesma ordem: a do MusicBrainz ou a albumart_backup; a

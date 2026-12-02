@@ -75,7 +75,9 @@ tocaTintas: leitor de música para macOS, com crossfeed, AirPlay e gravação.
 
 ## Descrição
 
-O **tocaTintas** toca a fonoteca guardada num volume e poderá gerir faixas em FLAC, WavPack, Monkey’s Audio, ALAC e outros formatos. Para o fazer, percorrerá uma pasta de música e todas as suas subpastas, e poderá tocar tudo o que lá encontre por ordem, ao acaso ou em repetição.
+O **tocaTintas** toca a fonoteca guardada num volume, em FLAC, WavPack, Monkey’s Audio, ALAC e outros formatos, e cuida de muita da extracção e curadoria de ficheiros de som. Toca e extrai CDs, com a cópia verificada pelo AccurateRip; grava o que o Mac tocar e transforma as gravações em álbuns em FLAC; trabalha em conjunto com a aplicação Música, cujas audições junta às suas numa só contagem; cria estações a partir de uma faixa, pela semelhança do som, que uma rede neuronal treinada para música mede ao ouvir as faixas, sem ler as etiquetas (o [CLAP](https://github.com/LAION-AI/CLAP), do LAION; ver [**ESTAÇÃO**](#estacao)); e leva o som aos auriculares, aos AirPods e aos receptores AirPlay. Em segundo plano, mantém a base de dados da fonoteca e verifica os ficheiros, sem intervenção do utente.
+
+Para tocar, percorrerá uma pasta de música e todas as suas subpastas, e poderá tocar tudo o que lá encontre por ordem, ao acaso ou em repetição.
 
 Cada faixa toca mostrando a sua **capa**. Esta poderá ser a que vem embutida no ficheiro ou, se essa não existir, a que estiver na pasta de imagem de capa do álbum. A capa aparecerá na janela do tocador, na notificação do sistema, na página WWW «a tocar» e no caso dos WavPack nos ícones gerados pelo Finder. Adicionalmente, um CD receberá também uma capa de álbum. Esta poderá ser a que já exista na fonoteca ou uma obtida no Cover Art Archive (ver [**CAPAS**](#capas)).
 
@@ -198,7 +200,7 @@ A pasta de música escolhe-se nas Preferências, no separador **música**. O toc
 
 Dentro dessa pasta principal poderá estar `.fonoteca.sqlite`, a base de dados mantida pelo **verificar_md5IV.sh** e pelo **fonoteca.py**. Nessa base de dados, cada música tem um UUID, que é o mesmo na etiqueta `FONOTECA_ID` do ficheiro e na faixa do CD donde veio. O tocaTintas acrescenta-lhe o número de audições e os discos que tocou antes de terem sido riporinados. Quando preenche um campo, só o faz se ele estiver vazio, e nunca apaga nem substitui informação (ver [**A BASE DE DADOS DA FONOTECA**](#base-da-fonoteca)).
 
-A base de dados pode estar num disco externo mesmo que esteja em pausa. Todo o fluxo de acesso à base de dados passa por uma fila própria, fora do thread principal, e se a base não estiver disponível, o tocaTintas continuará a tentar actualizar a base de dados até ao disco acordar ou ser outra vez montado.
+A base de dados pode estar num disco externo mesmo que esteja em pausa. Todo o fluxo de acesso à base de dados passa por uma fila própria, fora do thread principal, e se a base de dados não estiver disponível, o tocaTintas continuará a tentar actualizar a base de dados até ao disco acordar ou ser outra vez montado.
 
 ### Registo automático
 
@@ -206,23 +208,23 @@ Um álbum novo, ou uma pasta que tenha mudado de nome ou de sítio, entrará na 
 
 O registo trata dos ficheiros novos, dos que mudaram de sítio (reconhecidos pelo MD5 do áudio e pelo `FONOTECA_ID`), dos que desapareceram e das audições que não tenham ficheiro. Não verifica a integridade da informação do áudio, que continua a ser trabalho do verificar_md5IV.sh via determinação e comparação de MD5. A saída fica em `registar.log`. Se houver ficheiros com problemas, ou se o registo não chegar a correr, aparecerá uma notificação.
 
-As MD5 do áudio guardam-se num único `.md5sum.txt`, na pasta da base (`CDs/`). O verificar_md5IV.sh refá-lo a partir da base de cada vez que corre, e apagará os `.md5sum.txt` antigos que encontre nas subpastas.
+As MD5 do áudio guardam-se num único `.md5sum.txt`, na pasta da base de dados (`CDs/`). O verificar_md5IV.sh refá-lo a partir da base de dados de cada vez que corre, e apagará os `.md5sum.txt` antigos que encontre nas subpastas.
 
 ### Verificação diária
 
-Uma vez por dia, o tocaTintas corre o `fonoteca.py consistencia`, que só lê e não muda nada. Reconcilia a base de dados com a realidade: ficheiros de áudio na pasta de música que a base não tem, e faixas do Música que deviam estar ligadas à versão local do seu álbum e não estão. Se encontrar alguma coisa, aparecerá a notificação «Fonoteca: há contas por acertar», com o primeiro problema, e o resto fica em `sincronizar-musica.log`. Se estiver tudo certo, não diz nada. A verificação correrá mesmo com o Música fechado.
+Uma vez por dia, o tocaTintas corre o `fonoteca.py consistencia`, que só lê e não muda nada. Reconcilia a base de dados com a realidade: ficheiros de áudio na pasta de música que a base de dados não tem, e faixas do Música que deviam estar ligadas à versão local do seu álbum e não estão. Se encontrar alguma coisa, aparecerá a notificação «Fonoteca: há contas por acertar», com o primeiro problema, e o resto fica em `sincronizar-musica.log`. Se estiver tudo certo, não diz nada. A verificação correrá mesmo com o Música fechado.
 
 ### Verificação pelo AccurateRip
 
-Em cada ciclo de 30 minutos, com o Música aberto ou fechado, o tocaTintas verifica até cinco pastas da fonoteca pelo [AccurateRip](https://www.accuraterip.com/), a mesma base que confirma as extracções do **Processar CD…**. Assim fica a saber-se, para cada CD extraído, incluindo os antigos do abcde, se a cópia é bit a bit a do disco. Os ficheiros só são lidos, nunca escritos. Cada pasta leva uns 3 segundos, e a fonoteca inteira fica verificada em menos de uma semana.
+Em cada ciclo de 30 minutos, com o Música aberto ou fechado, o tocaTintas verifica até cinco pastas da fonoteca pelo [AccurateRip](https://www.accuraterip.com/), a mesma base de dados que confirma as extracções do **Processar CD…**. Assim fica a saber-se, para cada CD extraído, incluindo os antigos do abcde, se a cópia é bit a bit a do disco. Os ficheiros só são lidos, nunca escritos. Cada pasta leva uns 3 segundos, e a fonoteca inteira fica verificada em menos de uma semana.
 
 1. **O disco.** Os FLAC de 16 bits e 44,1 kHz agrupam-se pelo CDDB da etiqueta. As gravações do Música (com `APPLE_MUSICA`) e os ficheiros de outros formatos ficam de fora.
 2. **O TOC.** Refaz-se pelas durações das faixas, que nas extracções são sectores inteiros, com a faixa 1 aos 150, e tem de dar o CDDB da etiqueta. Quando não dá (a faixa 1 começa mais tarde, com um pregap que o abcde não guardou), pede-se ao MusicBrainz, pelo disc ID ou pela procura aproximada pelo TOC, o disco com as mesmas durações e o mesmo CDDB.
 3. **As somas.** Cada faixa desliza até 2000 amostras para cada lado, com as pontas das vizinhas, pela v1 e, sem ela, pela v2. Fica o desvio que verifica mais faixas. Por isso, as extracções do abcde, que não corrigia o desvio do leitor, também se encontram.
 
-O resultado fica na tabela **accuraterip** da base, uma linha por ficheiro, e cada volta acrescenta uma linha por disco ao `accuraterip.log`. Um disco que o AccurateRip ainda não tem volta a tentar-se ao fim de 60 dias, e um que não coincide ao fim de 180. Um ficheiro mudado tem outro MD5 e é verificado de novo. Sem rede, a volta pára e o resto fica para a seguinte.
+O resultado fica na tabela **accuraterip** da base de dados, uma linha por ficheiro, e cada volta acrescenta uma linha por disco ao `accuraterip.log`. Um disco que o AccurateRip ainda não tem volta a tentar-se ao fim de 60 dias, e um que não coincide ao fim de 180. Um ficheiro mudado tem outro MD5 e é verificado de novo. Sem rede, a volta pára e o resto fica para a seguinte.
 
-Só há aviso quando umas faixas de um disco coincidem e outras não. A notificação «AccurateRip: extracção por confirmar» diz qual é o disco e quantas faixas coincidem, e no registo essa linha começa por «❗». Aponta para uma extracção estragada, ou para um disco com defeito, e vale a pena extrair o disco outra vez. Um disco em que nada coincide é quase sempre outra masterização, ou outra prensagem que a base ainda não tem, e não dá aviso.
+Só há aviso quando umas faixas de um disco coincidem e outras não. A notificação «AccurateRip: extracção por confirmar» diz qual é o disco e quantas faixas coincidem, e no registo essa linha começa por «❗». Aponta para uma extracção estragada, ou para um disco com defeito, e vale a pena extrair o disco outra vez. Um disco em que nada coincide é quase sempre outra masterização, ou outra prensagem que a base de dados ainda não tem, e não dá aviso.
 
 <a id="base-da-fonoteca"></a>
 
@@ -254,7 +256,7 @@ A ligação entre discos e músicas: a faixa *n* do disco *d* é a música *m*. 
 
 **faixas_musica** (37 896)
 
-As faixas da aplicação Música, pelo persistent ID que o Música lhes dá, cada uma ligada à sua música. O estado diz como foi ligada: automaticamente, por escolha, com uma música própria criada para ela, ou ainda pendente de escolha. Guarda também o que o Música mostra (artista, álbum, faixa, título e duração), a contagem que o Música tinha quando a faixa entrou na base e a última contagem já registada. As faixas do catálogo tocadas fora da biblioteca têm uma chave tirada da própria faixa, porque o persistent ID delas muda a cada reprodução. Ver [**AUDIÇÕES DO MÚSICA**](#audicoes-do-musica).
+As faixas da aplicação Música, pelo persistent ID que o Música lhes dá, cada uma ligada à sua música. O estado diz como foi ligada: automaticamente, por escolha, com uma música própria criada para ela, ou ainda pendente de escolha. Guarda também o que o Música mostra (artista, álbum, faixa, título e duração), a contagem que o Música tinha quando a faixa entrou na base de dados e a última contagem já registada. As faixas do catálogo tocadas fora da biblioteca têm uma chave tirada da própria faixa, porque o persistent ID delas muda a cada reprodução. Ver [**AUDIÇÕES DO MÚSICA**](#audicoes-do-musica).
 
 **candidatas_musica** (5 098)
 
@@ -290,7 +292,7 @@ A vista de leitura, a da Fig. 3. Tem uma linha por música, com as audições, a
 
 As audições à hora local, a mais recente primeiro. Mostra a hora (WET ou WEST, conforme a data), o artista, o álbum, o título, quantas vezes a música já tocou ao todo (a contagem que a janela mostra) e o que tocou: `flac`, `aac`, `alac`, `mp3`, `cd` ou `música`. A tabela guarda as horas em UTC, para que a ordem e as contas não se baralhem na mudança de hora. A conversão faz-se na leitura e acompanha a hora de Verão de cada audição.
 
-A janela **Reprodução ▸ Contagens…** mostra a última audição de cada música, com as colunas desta vista, e nas «vezes» o total da música. Não deixa nenhuma de fora: mostra-as em páginas de mil, e os botões do rodapé andam uma página (‹ ›) ou dez (« »). Abre na página do topo, a das mais recentes, onde « e ‹ estão desligados; na última página, são › e ». A janela relê-se sozinha enquanto estiver aberta, e uma música que volte a tocar sobe para o topo. Pode filtrar-se por artista, álbum, título, formato ou data, ordenar por qualquer coluna, e copiar as linhas seleccionadas com ⌘C. A base não fica presa: cada leitura abre-a só para leitura e fecha-a logo, ao contrário de um programa como o DB Browser for SQLite, que a mantém aberta e impede que o registo das audições passe do `-wal` para a base.
+A janela **Reprodução ▸ Contagens…** mostra a última audição de cada música, com as colunas desta vista, e nas «vezes» o total da música. Não deixa nenhuma de fora: mostra-as em páginas de mil, e os botões do rodapé andam uma página (‹ ›) ou dez (« »). Abre na página do topo, a das mais recentes, onde « e ‹ estão desligados; na última página, são › e ». A janela relê-se sozinha enquanto estiver aberta, e uma música que volte a tocar sobe para o topo. Pode filtrar-se por artista, álbum, título, formato ou data, ordenar por qualquer coluna, e copiar as linhas seleccionadas com ⌘C. A base de dados não fica presa: cada leitura abre-a só para leitura e fecha-a logo, ao contrário de um programa como o DB Browser for SQLite, que a mantém aberta e impede que o registo das audições passe do `-wal` para a base de dados.
 
 ### Quem escreve o quê
 
@@ -353,13 +355,13 @@ A cada sincronização:
 - uma música própria funde-se com a versão local logo que esta apareça sem dúvida, por exemplo depois de se gravar o álbum a partir do Música;
 - as ligações automáticas são revistas: uma faixa ligada a uma música sem ficheiro, ou a uma música de outro álbum, passa para a versão local do mesmo álbum quando ela existe, com o mesmo número de faixa, um título parecido e uma duração que não difere mais de 2 s. As escolhas feitas à mão na janela **Ligar faixas do Música** nunca são mudadas.
 
-Nenhuma contagem vem de fora da base. O antigo `contagens.json` já não é lido: o que lá estava entrou uma vez, pela importação, e daí em diante só contam as audições registadas.
+Nenhuma contagem vem de fora da base de dados. O antigo `contagens.json` já não é lido: o que lá estava entrou uma vez, pela importação, e daí em diante só contam as audições registadas.
 
 Se o Música passar a mostrar uma contagem mais baixa, por exemplo porque a faixa foi apagada e reposta, o que já estava registado fica.
 
 ### Como se liga uma faixa
 
-Uma faixa do Música liga-se sozinha a uma música da base quando há uma única candidata, com uma duração que não difere mais de 2 s, segundo um destes critérios, do mais estreito para o mais largo:
+Uma faixa do Música liga-se sozinha a uma música da base de dados quando há uma única candidata, com uma duração que não difere mais de 2 s, segundo um destes critérios, do mais estreito para o mais largo:
 
 1. o artista, o álbum, o disco, a faixa e o título iguais;
 2. o artista principal e o título iguais;
@@ -375,7 +377,7 @@ Ficam pendentes as faixas com candidatas mas sem nenhuma certa. São encontradas
 
 Abre-se em **Ficheiro** ▸ **Ligar faixas do Música…**, ou clicando na notificação «Faixas do Música por ligar», que aparece quando o número de pendentes aumenta. É o mesmo género de escolha que o Música propõe quando um CD tem várias entradas.
 
-Ao abrir, a janela sincroniza com o Música, para que as candidatas contem com o que se registou entretanto — um álbum gravado, aprovado e aberto agora mesmo, por exemplo. Se houver ficheiros a registar, espera primeiro por eles. Enquanto isso, no lugar da contagem lê-se «A actualizar com o Música…», e só se pode ouvir: as escolhas esperam pelas candidatas novas. Com o Música fechado não há sincronização, e a janela mostra o que a base já tem.
+Ao abrir, a janela sincroniza com o Música, para que as candidatas contem com o que se registou entretanto — um álbum gravado, aprovado e aberto agora mesmo, por exemplo. Se houver ficheiros a registar, espera primeiro por eles. Enquanto isso, no lugar da contagem lê-se «A actualizar com o Música…», e só se pode ouvir: as escolhas esperam pelas candidatas novas. Com o Música fechado não há sincronização, e a janela mostra o que a base de dados já tem.
 
 Em cima estão as faixas pendentes, com um campo para filtrar por artista, álbum ou título. Por baixo estão as candidatas da faixa escolhida, as músicas da fonoteca que se lhe parecem, com a sugestão já seleccionada, a diferença de duração, onde está cada uma (o formato, o CD ou «só no Música») e o parecer. A última opção é sempre **Nenhuma — entrada nova**.
 
@@ -456,9 +458,9 @@ Não há sorteio: a mesma semente dá a mesma estação enquanto a fonoteca for 
 
 ### A semente
 
-- **Um ficheiro da fonoteca**: usa-se a assinatura que a base já tem.
+- **Um ficheiro da fonoteca**: usa-se a assinatura que a base de dados já tem.
 - **Uma faixa de um CD**: se o disco estiver na fonoteca, usa-se a assinatura do ficheiro correspondente, e a estação começa na faixa seguinte, para a semente não se ouvir duas vezes. Se não estiver, a assinatura é tirada do próprio disco, na hora.
-- **Um ficheiro que a base não conhece**: a assinatura é tirada na hora, o que demora alguns segundos, e não fica guardada.
+- **Um ficheiro que a base de dados não conhece**: a assinatura é tirada na hora, o que demora alguns segundos, e não fica guardada.
 - **A faixa que o Música está a tocar**, com o Música na janela. Se a fonoteca a tiver ligada a uma música com ficheiro (ver [**AUDIÇÕES DO MÚSICA**](#audicoes-do-musica)), a semente é essa música, e a estação começa pela versão local. Senão, como nas faixas do catálogo da Apple, a assinatura tira-se do excerto de 30 segundos que a loja dá de cada faixa, e a semente fica à cabeça da lista como faixa do Música, se estiver na biblioteca dele: a faixa anterior (⏮) volta a ela. Uma faixa do catálogo que não esteja na biblioteca não entra na lista, porque não há maneira de a mandar tocar outra vez. O Música continua a tocar: a estação fica pronta no tocaTintas, à espera do ▶.
 
 O excerto da loja é uma amostra pequena e nem sempre representativa. O de uma ária que comece por uma introdução longa da orquestra dá uma estação de música orquestral, e não de ópera.
@@ -498,7 +500,7 @@ Na janela, à esquerda estão as sementes com regra (origens ou artistas, confor
 
 Uma semente cuja etiqueta (ou artista) não tenha regra dá uma estação sem limite, como a de qualquer disco de rock. Numa estação limitada, uma faixa do Música entra com a origem que o mesmo artista tem nos ficheiros. Se o artista não tiver ficheiros, a origem vem do género que o Música lhe dá, traduzido no separador **Géneros do Música** («MPB» dá «Brasileira», «Fado» dá «Fado»), ou é escolhida à mão no separador **Artistas do Música**, que manda sobre tudo; «Nenhuma» deixa o artista fora de qualquer estação restrita. As tabelas destes dois separadores também se ordenam carregando no cabeçalho, por nome, género, faixas ou origem, e cada uma lembra a sua ordem. O género de cada faixa do Música guarda-se no mapa do catálogo a cada sincronização. Os portugueses de jazz e de electrónica guardam a etiqueta do estilo, e por isso não ficam presos à origem. Uma origem com poucas faixas dá uma estação mais curta: uma de música brasileira tem hoje uma dúzia.
 
-As etiquetas lêem-se dos ficheiros e guardam-se na base (tabela `generos`) com a data de cada ficheiro: mudar uma etiqueta vale na estação seguinte. Um ficheiro com várias etiquetas GENRE («Shoegaze», «Rock») tem como origem a primeira que tenha regra; a janela mostra só a primeira de cada ficheiro.
+As etiquetas lêem-se dos ficheiros e guardam-se na base de dados (tabela `generos`) com a data de cada ficheiro: mudar uma etiqueta vale na estação seguinte. Um ficheiro com várias etiquetas GENRE («Shoegaze», «Rock») tem como origem a primeira que tenha regra; a janela mostra só a primeira de cada ficheiro.
 
 ### A seguir
 
@@ -520,7 +522,7 @@ Com o «User token» da ListenBrainz guardado no Porta-chaves, as canções de c
 
 Tudo o que se apura fica no mapa do catálogo, aprovado ou não: quem é a canção, o endereço dela na loja, a assinatura, que faixa a trouxe e por que vizinho, e o lugar. Uma canção fraca para uma semente pode servir a outra. Estas canções não entram nas estações enquanto não estiverem na biblioteca do Música, porque não há maneira de as mandar tocar.
 
-No Terminal, `vectorizar descobertas` *mapa* [*base* [`--semente` *faixa*]] lista-as, da mais parecida com a semente à menos, com o endereço na loja; `vectorizar esquecer` *mapa* *id* tira uma da lista. Para entrarem nas estações têm de ser juntas à biblioteca do Música.
+No Terminal, `vectorizar descobertas` *mapa* [*base de dados* [`--semente` *faixa*]] lista-as, da mais parecida com a semente à menos, com o endereço na loja; `vectorizar esquecer` *mapa* *id* tira uma da lista. Para entrarem nas estações têm de ser juntas à biblioteca do Música.
 
 Para fora vão só nomes de artistas. Corre uma passagem de cada vez, cerca de minuto e meio, e nunca durante uma gravação; o que faz fica escrito em `associar.log`, na pasta de dados da aplicação.
 
@@ -534,8 +536,8 @@ Medido em 346 faixas: com três janelas, só 6 das 10 vizinhas mais próximas s�
 
 As assinaturas e as estações são trabalho do **vectorizar**, um executável que vai dentro da aplicação, com o modelo ao lado (ver [**FICHEIROS**](#ficheiros)). Usa só o que o macOS traz: o ExtAudioFile para ler o som, o Accelerate para o espectrograma e o Core ML para o modelo. Pode ser corrido à mão:
 
-- `vectorizar actualizar` *base*: calcula as assinaturas que faltam, das músicas novas e daquelas cujo ficheiro mudou de áudio. O tocaTintas corre-o depois de cada registo automático na fonoteca, e a saída fica em `registar.log`.
-- `vectorizar estacao` *base* *caminho* | *uuid* [`-n` 50] [`--por-artista` 3] [`--por-album` 2] [`--ondas` 5] [`--ancora` 0.08]: escreve os caminhos da estação, um por linha. A escolha é pelo som, com uma âncora: as faixas dos artistas que a ListenBrainz dá como vizinhos do artista da semente (os que a consulta externa já guardou no mapa) sobem na ordem, até 0,08 na semelhança para o mais vizinho. A assinatura só conhece o som; a vizinhança de ouvintes traz a época e o país. Com `--ancora` 0 conta só o som. As faixas não saem por ordem de semelhança, que afastaria a estação da semente sem regresso, mas em ondas: cada onda começa perto da semente e afasta-se, e a seguinte volta ao pé dela. Com `--ondas` 1 saem da mais parecida à menos. `--da-semente` 0.2 é a parte da estação que cabe ao artista da semente (0: conta como os outros). `--ancora-das-listas` 0.03 é o bónus de quem partilha com a semente a lista mais estreita, e `--listas` *pasta* diz onde estão as M3U8 (por omissão, `Listas` ao lado da base). A aplicação passa-lhe os quatro valores do separador **estação** das Preferências.
+- `vectorizar actualizar` *base de dados*: calcula as assinaturas que faltam, das músicas novas e daquelas cujo ficheiro mudou de áudio. O tocaTintas corre-o depois de cada registo automático na fonoteca, e a saída fica em `registar.log`.
+- `vectorizar estacao` *base de dados* *caminho* | *uuid* [`-n` 50] [`--por-artista` 3] [`--por-album` 2] [`--ondas` 5] [`--ancora` 0.08]: escreve os caminhos da estação, um por linha. A escolha é pelo som, com uma âncora: as faixas dos artistas que a ListenBrainz dá como vizinhos do artista da semente (os que a consulta externa já guardou no mapa) sobem na ordem, até 0,08 na semelhança para o mais vizinho. A assinatura só conhece o som; a vizinhança de ouvintes traz a época e o país. Com `--ancora` 0 conta só o som. As faixas não saem por ordem de semelhança, que afastaria a estação da semente sem regresso, mas em ondas: cada onda começa perto da semente e afasta-se, e a seguinte volta ao pé dela. Com `--ondas` 1 saem da mais parecida à menos. `--da-semente` 0.2 é a parte da estação que cabe ao artista da semente (0: conta como os outros). `--ancora-das-listas` 0.03 é o bónus de quem partilha com a semente a lista mais estreita, e `--listas` *pasta* diz onde estão as M3U8 (por omissão, `Listas` ao lado da base de dados). A aplicação passa-lhe os quatro valores do separador **estação** das Preferências.
 
 A assinatura de uma música tira-se do seu FLAC, se o houver, e senão do primeiro dos outros ficheiros.
 
@@ -563,7 +565,7 @@ No menu **Reprodução**, por baixo de **Gravar**, **Processar CD…** extrai o 
 1. **Extracção.** O [riporinador](../riporinador/riporinador.html), que vem dentro da aplicação, lê o disco para uma pasta só sua, `/var/tmp/tocaTintas-CD-`*CDDB*`-`*data*: um WAV por faixa e outro com o que houver antes da faixa 1. Cada sector duvidoso relê-se até 12 vezes. A janela mostra o progresso. Quando as faixas já estão todas escritas e a extracção continua, o riporinador está a reler os sectores difíceis.
 2. **Edição.** Ao mesmo tempo, o tocaTintas procura o disco no MusicBrainz pelo disc ID. Com uma só edição, segue sozinho. Com várias, a janela cresce e mostra-as, com o país, a data, a editora, o número de catálogo, o formato e a capa, e espera pela escolha enquanto a extracção continua. Sem o disco no MusicBrainz, os nomes ficam por pôr.
 3. **Desvio do leitor.** Cada leitor lê umas amostras ao lado do sítio certo. O tocaTintas mede esse desvio pelo AccurateRip, no próprio disco, deslizando as faixas até 2000 amostras para cada lado, e escreve-as já corrigidas, como o EAC. O desvio fica guardado para cada modelo de leitor e serve para os discos que o AccurateRip não tem.
-4. **Verificação.** Cada faixa compara-se com as somas v1 e v2 do AccurateRip. Há discos que a base só tem em v2, porque as extracções mais recentes só mandam essas. Nesses, o desvio procura-se pela v2.
+4. **Verificação.** Cada faixa compara-se com as somas v1 e v2 do AccurateRip. Há discos que a base de dados só tem em v2, porque as extracções mais recentes só mandam essas. Nesses, o desvio procura-se pela v2.
 5. **FLAC e etiquetas.** Os FLAC são de 16 bits, com as etiquetas da edição do MusicBrainz (títulos, créditos, editora, número de catálogo, código de barras, ISRC e identificadores), o CDDB, o disc ID, o género do catálogo da Apple e o ReplayGain, com referência de −18 LUFS e pico verdadeiro. A capa é a do catálogo da Apple, a 600 px, ou, fora dele, a do Cover Art Archive. Numa edição de vários discos, cada um vai para `CD01`, `CD02`… O que houver antes da faixa 1, se tiver som, sai como faixa «00».
 
 O relatório fica na pasta do álbum, em `Processamento.txt`, com o do riporinador no fim. O resumo diz quantas faixas coincidem com o AccurateRip e, se a extracção perdeu alguma coisa, quanto: sectores inteiros, ou octetos que nenhuma leitura deu limpos. Octetos perdidos sempre nos mesmos sectores, de uma extracção para a outra, são defeito do disco e não do leitor. Os WAV apagam-se no fim, se todas as faixas saíram e nenhum sector se perdeu. Senão ficam, e a janela diz onde. **Cancelar** pára a extracção e apaga os WAV. Fechar a janela não cancela nada.
@@ -816,7 +818,7 @@ Quando uma gravação pelo BlackHole acaba, o tocaTintas trata dela sozinho, a p
 
 1. **Rampas.** Ao arrancar e ao saltar de faixa, o Música sobe ou desce o volume durante cerca de 25 ms, junto ao silêncio. O tocaTintas mede essa curva no próprio ficheiro e desfá-la, mas só se todas as amostras voltarem à grelha de 16 ou de 24 bits, com erro abaixo de 0,01 LSB. Senão, a rampa fica como está, e o relatório diz porquê.
 2. **Cortes.** As fronteiras saem das durações do catálogo da Apple, somadas ao milissegundo, a partir de onde o Música diz que vai cada faixa: durante a gravação, o tocaTintas pergunta-lhe a posição de cinco em cinco segundos. A mediana dessas posições põe a cadeia de faixas no sítio, a umas dezenas de milissegundos. Um silêncio digital encostado a uma fronteira pode acertá-la. Uma posição que deixa de acompanhar o relógio é uma pausa ou um encravamento do Música: essa faixa tem um buraco e não sai, e as seguintes começam outra cadeia. As perguntas a que o Música responde mais devagar do que as vizinhas são acertadas pela demora, para não passarem por buracos. Sem catálogo, manda a marca do Música. O som perdido pelo caminho é descontado. Uma faixa a que falte o início ou o fim não sai, mas fica no relatório.
-3. **AccurateRip.** Muitos álbuns da Apple vêm do master do CD, e então a gravação coincide, amostra a amostra, com as cópias de CD da base do AccurateRip. Se houver faixas na grelha de 16 bits, o tocaTintas vai buscar ao MusicBrainz o TOC dos CDs da mesma obra e, ao AccurateRip, as somas de controlo de cada faixa. Depois desliza cada faixa até meio segundo para cada lado do corte que tinha, à procura de uma soma igual. Se nenhuma soma v1 coincidir, a procura repete-se pela v2, para os discos que a base só tem nessa versão. Quando a encontra, a fronteira é a do CD, exacta, e o relatório diz quantas cópias confirmam cada faixa. As faixas que não coincidem ficam onde o TOC as põe, encostadas às vizinhas, e o relatório assinala-as. Sem coincidência nenhuma (um álbum só digital, uma remasterização, um CD que não está na base), os cortes ficam como estavam, sem verificação. As posições do Música e os silêncios chegam a errar a fronteira por mais de um décimo de segundo; o AccurateRip não.
+3. **AccurateRip.** Muitos álbuns da Apple vêm do master do CD, e então a gravação coincide, amostra a amostra, com as cópias de CD da base de dados do AccurateRip. Se houver faixas na grelha de 16 bits, o tocaTintas vai buscar ao MusicBrainz o TOC dos CDs da mesma obra e, ao AccurateRip, as somas de controlo de cada faixa. Depois desliza cada faixa até meio segundo para cada lado do corte que tinha, à procura de uma soma igual. Se nenhuma soma v1 coincidir, a procura repete-se pela v2, para os discos que a base de dados só tem nessa versão. Quando a encontra, a fronteira é a do CD, exacta, e o relatório diz quantas cópias confirmam cada faixa. As faixas que não coincidem ficam onde o TOC as põe, encostadas às vizinhas, e o relatório assinala-as. Sem coincidência nenhuma (um álbum só digital, uma remasterização, um CD que não está na base de dados), os cortes ficam como estavam, sem verificação. As posições do Música e os silêncios chegam a errar a fronteira por mais de um décimo de segundo; o AccurateRip não.
 4. **FLAC.** Os FLAC são de 16 ou de 24 bits, conforme a grelha em que cada faixa cai. Uma faixa fora da grelha de 16 bits (por exemplo, com um som alheio somado à música) sai em 24 bits e não coincide com o AccurateRip, mas já não arrasta as outras. Quando a gravação é bit-exacta, os FLAC também o são, e o codificador confirma cada um, descodificando-o. Uma faixa em que nenhuma amostra chega a meio degrau da grelha de 16 bits é silêncio: o Música, quando a arranca do zero, põe-lhe ruído abaixo de um degrau, e no CD são zeros. Esse ruído não conta para o veredicto e é arredondado para zero.
 5. **Etiquetas.** Vêm do catálogo da Apple, da loja americana, que dá os géneros em inglês, como os da fonoteca. Quando há uma edição no MusicBrainz com o mesmo número de faixas e as mesmas durações, juntam-se os títulos dela, os ISRC, a editora e os identificadores. A capa é a do catálogo, a 600 px, ou, fora dele, a que o Música mostrava. Vai embutida em cada FLAC e também solta, em `albumart_backup/cover.jpg` ou `cover.png` dentro da pasta do álbum, conforme o formato em que veio, como nas pastas da fonoteca. O ReplayGain de faixa e de álbum segue a BS.1770, com referência a −18 LUFS. Uma faixa de silêncio não leva ReplayGain de faixa. Se a pasta já tinha faixas do álbum (uma faixa regravada), o ganho de álbum não se escreve, porque seria só o das faixas novas: o relatório lembra que se calcula com o `rsgain` depois de as juntar. A música erudita fica com as etiquetas da Apple, e o relatório lembra que têm de ser revistas.
 
@@ -999,7 +1001,7 @@ A saída das sincronizações com o Música, das audições das faixas do catál
 
 **…/tocaTintas/fonoteca-antes-de-migrar-***data***.sqlite**
 
-A cópia da base feita pelo `fonoteca.py migrar` antes de lhe acrescentar as tabelas do Música.
+A cópia da base de dados feita pelo `fonoteca.py migrar` antes de lhe acrescentar as tabelas do Música.
 
 **preferências, chave ZPLoopbackSampleRateToRestore**
 

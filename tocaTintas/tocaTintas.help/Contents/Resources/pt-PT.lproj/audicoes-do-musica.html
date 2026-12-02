@@ -33,12 +33,13 @@
 <li>cada aumento da contagem do Música numa faixa ligada passa a ser uma audição, com a data da última reprodução que o Música guardou;</li>
 <li>as faixas pendentes são reavaliadas, porque entretanto pode ter aparecido a versão certa;</li>
 <li>uma música própria funde-se com a versão local logo que esta apareça sem dúvida, por exemplo depois de se gravar o álbum a partir do Música;</li>
+<li>uma música que só um CD conheça funde-se, do mesmo modo, com a versão local do mesmo álbum, por exemplo quando o disco tocou antes de o álbum entrar na fonoteca. As audições do CD passam para a música dos ficheiros, e o disco fica ligado a ela;</li>
 <li>as ligações automáticas são revistas: uma faixa ligada a uma música sem ficheiro, ou a uma música de outro álbum, passa para a versão local do mesmo álbum quando ela existe, com o mesmo número de faixa, um título parecido e uma duração que não difere mais de 2 s. As escolhas feitas à mão na janela <strong>Ligar faixas do Música</strong> nunca são mudadas.</li>
 </ul>
-<p>Nenhuma contagem vem de fora da base. O antigo <code>contagens.json</code> já não é lido: o que lá estava entrou uma vez, pela importação, e daí em diante só contam as audições registadas.</p>
+<p>Nenhuma contagem vem de fora da base de dados. O antigo <code>contagens.json</code> já não é lido: o que lá estava entrou uma vez, pela importação, e daí em diante só contam as audições registadas.</p>
 <p>Se o Música passar a mostrar uma contagem mais baixa, por exemplo porque a faixa foi apagada e reposta, o que já estava registado fica.</p>
 <a name="audicoes-do-musica-como-se-liga-uma-faixa"></a><h3 id="audicoes-do-musica-como-se-liga-uma-faixa">Como se liga uma faixa</h3>
-<p>Uma faixa do Música liga-se sozinha a uma música da base quando há uma única candidata, com uma duração que não difere mais de 2 s, segundo um destes critérios, do mais estreito para o mais largo:</p>
+<p>Uma faixa do Música liga-se sozinha a uma música da base de dados quando há uma única candidata, com uma duração que não difere mais de 2 s, segundo um destes critérios, do mais estreito para o mais largo:</p>
 <ol>
 <li>o artista, o álbum, o disco, a faixa e o título iguais;</li>
 <li>o artista principal e o título iguais;</li>
@@ -49,7 +50,7 @@
 <p>Ficam pendentes as faixas com candidatas mas sem nenhuma certa. São encontradas pelo título sem sufixos de versão («Live», «Mix», «Edit»…), pelo álbum e número da faixa, muito usado na música clássica, em que o Música e o MusicBrainz escrevem o artista de maneiras diferentes, ou pelo título com outra duração. Uma faixa pendente ainda não conta. O que o Música tiver contado entretanto entra quando ela for ligada.</p>
 <a name="audicoes-do-musica-a-janela-ligar-faixas-do-musica"></a><h3 id="audicoes-do-musica-a-janela-ligar-faixas-do-musica">A janela «Ligar faixas do Música»</h3>
 <p>Abre-se em <strong>Ficheiro</strong> ▸ <strong>Ligar faixas do Música…</strong>, ou clicando na notificação «Faixas do Música por ligar», que aparece quando o número de pendentes aumenta. É o mesmo género de escolha que o Música propõe quando um CD tem várias entradas.</p>
-<p>Ao abrir, a janela sincroniza com o Música, para que as candidatas contem com o que se registou entretanto — um álbum gravado, aprovado e aberto agora mesmo, por exemplo. Se houver ficheiros a registar, espera primeiro por eles. Enquanto isso, no lugar da contagem lê-se «A actualizar com o Música…», e só se pode ouvir: as escolhas esperam pelas candidatas novas. Com o Música fechado não há sincronização, e a janela mostra o que a base já tem.</p>
+<p>Ao abrir, a janela sincroniza com o Música, para que as candidatas contem com o que se registou entretanto — um álbum gravado, aprovado e aberto agora mesmo, por exemplo. Se houver ficheiros a registar, espera primeiro por eles. Enquanto isso, no lugar da contagem lê-se «A actualizar com o Música…», e só se pode ouvir: as escolhas esperam pelas candidatas novas. Com o Música fechado não há sincronização, e a janela mostra o que a base de dados já tem.</p>
 <p>Em cima estão as faixas pendentes, com um campo para filtrar por artista, álbum ou título. Por baixo estão as candidatas da faixa escolhida, as músicas da fonoteca que se lhe parecem, com a sugestão já seleccionada, a diferença de duração, onde está cada uma (o formato, o CD ou «só no Música») e o parecer. A última opção é sempre <strong>Nenhuma — entrada nova</strong>.</p>
 <p>O <strong>parecer</strong> vem da diferença de duração e do que os títulos dizem da versão (o que está entre parênteses ou depois de « - », sem contar a remasterização nem os convidados):</p>
 <ul>
