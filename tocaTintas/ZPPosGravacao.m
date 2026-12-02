@@ -839,16 +839,16 @@ static void ZPSomasAR(const ZPGravacao *g, const ZPCorreccao *cs, int nc, long l
 }
 
 // A soma v1 da faixa a começar em a + s, s = 0…n−1: na primeira do disco não
-// contam os multiplicadores abaixo de 5 × 588 − 1, na última os 5 sectores do
-// fim (a regra do accuraterip-checksum e do whipper; no Geogaddi a primeira
-// começa em silêncio e não a pôs à prova).
+// contam os multiplicadores abaixo de 5 × 588, na última os 5 sectores do
+// fim (medido na base: com 5 × 588 − 1, como se lê por aí, a faixa 1 de um
+// disco que comece com som nunca bate; no 13th Floor Elevators bate com 5 × 588).
 static void ZPSomasDaFaixaAR(const ZPGravacao *g, const ZPCorreccao *cs, int nc, long long a, long long W,
                              BOOL primeira, BOOL ultima, long long n, uint32_t *saida) {
     long long fim = ultima ? W - 5 * kZPSectorAR : W;
     ZPSomasAR(g, cs, nc, a, fim, n, saida);
     if (primeira) {
         uint32_t *menos = malloc(sizeof(uint32_t) * (size_t)n);
-        ZPSomasAR(g, cs, nc, a, 5 * kZPSectorAR - 2, n, menos);
+        ZPSomasAR(g, cs, nc, a, 5 * kZPSectorAR - 1, n, menos);
         for (long long s = 0; s < n; ++s) saida[s] -= menos[s];
         free(menos);
     }
@@ -862,7 +862,7 @@ static void ZPSomasDaFaixaAR(const ZPGravacao *g, const ZPCorreccao *cs, int nc,
 // 163 cópias na v1 e 189 na v2).
 static uint32_t ZPSomaV2DaFaixaAR(const ZPGravacao *g, const ZPCorreccao *cs, int nc, long long a, long long W, BOOL primeira, BOOL ultima) {
     const long long pedaco = 65536;
-    const long long de = primeira ? 5 * kZPSectorAR - 1 : 1, ate = ultima ? W - 5 * kZPSectorAR : W;
+    const long long de = primeira ? 5 * kZPSectorAR : 1, ate = ultima ? W - 5 * kZPSectorAR : W;
     uint32_t *x = malloc(sizeof(uint32_t) * pedaco);
     uint32_t soma = 0;
     for (long long p = 0; p < W; p += pedaco) {
@@ -882,7 +882,7 @@ static uint32_t ZPSomaV2DaFaixaAR(const ZPGravacao *g, const ZPCorreccao *cs, in
 // A soma v2 de uma faixa de W tramas a começar em x[a], sobre palavras já em
 // memória (a mesma conta de ZPSomaV2DaFaixaAR).
 static uint32_t ZPSomaV2DasPalavras(const uint32_t *x, long long a, long long W, BOOL primeira, BOOL ultima) {
-    const long long de = primeira ? 5 * kZPSectorAR - 1 : 1, ate = ultima ? W - 5 * kZPSectorAR : W;
+    const long long de = primeira ? 5 * kZPSectorAR : 1, ate = ultima ? W - 5 * kZPSectorAR : W;
     uint32_t soma = 0;
     for (long long i = 0; i < W; ++i) {
         long long mult = i + 1;
@@ -917,14 +917,14 @@ static void ZPSomasExactasDasPalavras(const uint32_t *x, long long a, long long 
 // `achou` recebe cada posição em que a v2 bate, com a confiança.
 static void ZPProcurarPelaV2(const uint32_t *x, long long a, long long W, BOOL primeira, BOOL ultima, long long n,
                              NSDictionary<NSNumber *, NSNumber *> *alvo, void (^achou)(long long s, long confianca)) {
-    const long long fim = ultima ? W - 5 * kZPSectorAR : W, de = primeira ? 5 * kZPSectorAR - 1 : 1;
+    const long long fim = ultima ? W - 5 * kZPSectorAR : W, de = primeira ? 5 * kZPSectorAR : 1;
     const long long parcelas = fim - de + 1;
     if (parcelas <= 0 || !alvo.count) return;
     unsigned __int128 *T = malloc(sizeof(unsigned __int128) * (size_t)n);
     ZPSomasExactasDasPalavras(x, a, fim, n, T);
     if (primeira) {
         unsigned __int128 *menos = malloc(sizeof(unsigned __int128) * (size_t)n);
-        ZPSomasExactasDasPalavras(x, a, 5 * kZPSectorAR - 2, n, menos);
+        ZPSomasExactasDasPalavras(x, a, 5 * kZPSectorAR - 1, n, menos);
         for (long long s = 0; s < n; ++s) T[s] -= menos[s];
         free(menos);
     }
@@ -2060,7 +2060,7 @@ static void ZPSomasDaFaixaARDasPalavras(const uint32_t *x, long long a, long lon
     ZPSomasARDasPalavras(x, a, ultima ? W - 5 * kZPSectorAR : W, n, saida);
     if (!primeira) return;
     uint32_t *menos = malloc(sizeof(uint32_t) * (size_t)n);
-    ZPSomasARDasPalavras(x, a, 5 * kZPSectorAR - 2, n, menos);
+    ZPSomasARDasPalavras(x, a, 5 * kZPSectorAR - 1, n, menos);
     for (long long s = 0; s < n; ++s) saida[s] -= menos[s];
     free(menos);
 }
