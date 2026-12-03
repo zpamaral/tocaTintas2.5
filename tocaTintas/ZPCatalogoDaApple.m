@@ -169,6 +169,32 @@ static id ZPSeFor(id v, Class c) { return [v isKindOfClass:c] ? v : nil; }
     return n;
 }
 
+// Se todos os álbuns têm as mesmas faixas: o mesmo número, e cada uma no mesmo
+// disco e lugar, com o mesmo nome e a duração a menos de 1,5 s.
++ (BOOL)mesmoAlinhamento:(NSArray<NSDictionary *> *)albuns {
+    NSArray<NSDictionary *> *(^ordenadas)(NSDictionary *) = ^NSArray<NSDictionary *> *(NSDictionary *a) {
+        return [[self faixasDoAlbum:a] sortedArrayUsingDescriptors:@[
+            [NSSortDescriptor sortDescriptorWithKey:@"discNumber" ascending:YES],
+            [NSSortDescriptor sortDescriptorWithKey:@"trackNumber" ascending:YES] ]];
+    };
+    NSArray<NSDictionary *> *modelo = ordenadas(albuns.firstObject);
+    if (modelo.count == 0) return NO;
+    for (NSUInteger i = 1; i < albuns.count; ++i) {
+        NSArray<NSDictionary *> *outras = ordenadas(albuns[i]);
+        if (outras.count != modelo.count) return NO;
+        for (NSUInteger k = 0; k < modelo.count; ++k) {
+            NSDictionary *a = modelo[k], *b = outras[k];
+            NSString *na = ZPSeFor(a[@"trackName"], [NSString class]), *nb = ZPSeFor(b[@"trackName"], [NSString class]);
+            if (!na || !nb || ![ZPChaveDoNome(na) isEqualToString:ZPChaveDoNome(nb)]) return NO;
+            if (![a[@"discNumber"] isEqual:b[@"discNumber"]] || ![a[@"trackNumber"] isEqual:b[@"trackNumber"]]) return NO;
+            double da = [ZPSeFor(a[@"trackTimeMillis"], [NSNumber class]) doubleValue];
+            double db = [ZPSeFor(b[@"trackTimeMillis"], [NSNumber class]) doubleValue];
+            if (fabs(da - db) / 1000.0 >= 1.5) return NO;
+        }
+    }
+    return YES;
+}
+
 // Dos candidatos, o de mais pontos. Empatados — dois álbuns com o mesmo nome e
 // do mesmo artista, como os dois «Alfredo Marceneiro» de 2006, um da World
 // Music Records e outro da Valentim de Carvalho, com alinhamentos diferentes
@@ -191,6 +217,11 @@ static id ZPSeFor(id v, Class c) { return [v isKindOfClass:c] ? v : nil; }
         }
         if (quantos != 1) escolhido = nil;
     }
+    // Empatados com o mesmo alinhamento são o mesmo disco reeditado (as duas
+    // «It's Immaterial» dos Black Marble, 2026-12-03: mesmas faixas, mesmas
+    // durações, a mesma capa): qualquer um dá os números, as durações e a capa
+    // certos. Os dois Marceneiro não passam aqui: têm alinhamentos diferentes.
+    if (!escolhido && empatados.count > 1 && [self mesmoAlinhamento:empatados]) escolhido = empatados.firstObject;
     if (!escolhido) return nil;
     NSMutableDictionary *m = [escolhido mutableCopy];
     [m removeObjectForKey:@"_pontos"];
@@ -330,11 +361,40 @@ static id ZPSeFor(id v, Class c) { return [v isKindOfClass:c] ? v : nil; }
     });
 }
 
+// O endereço do excerto quando o álbum não se decide: duas edições iguais do
+// mesmo artista (as duas «It's Immaterial» dos Black Marble, visto em
+// 2026-12-03) empatam e o escolher, com razão, não adivinha; para os números
+// das faixas importa qual é, para o excerto não, se a canção é a mesma. Procura
+// pela canção: o mesmo artista, título e álbum e a duração a menos de 1,5 s
+// (o Música dá as do catálogo em segundos inteiros).
++ (nullable NSString *)excertoPelaCancao:(NSString *)artista album:(NSString *)album titulo:(NSString *)titulo
+                                duracao:(double)duracao {
+    NSString *primeiro = ZPPrimeiroArtista(artista);
+    if (!primeiro.length || !titulo.length) return nil;
+    NSString *chaveArtista = ZPChaveDoNome(primeiro), *chaveTitulo = ZPChaveDoNome(titulo);
+    NSString *chaveAlbum = ZPChaveDoNome(ZPSemSufixosDeEdicao(album ?: @""));
+    for (NSDictionary *t in [self resultados:@"search" loja:[self lojaDoMac]
+                                      campos:@{ @"term": [NSString stringWithFormat:@"%@ %@", primeiro, titulo],
+                                                @"entity": @"song", @"limit": @"50" }]) {
+        if (![ZPSeFor(t, [NSDictionary class])[@"kind"] isEqual:@"song"]) continue;
+        NSString *dele = ZPSeFor(t[@"artistName"], [NSString class]), *nome = ZPSeFor(t[@"trackName"], [NSString class]);
+        NSString *disco = ZPSeFor(t[@"collectionName"], [NSString class]);
+        if (!dele || !nome || !disco) continue;
+        if (![ZPChaveDoNome(dele) isEqualToString:chaveArtista] || ![ZPChaveDoNome(nome) isEqualToString:chaveTitulo]) continue;
+        if (chaveAlbum.length && ![ZPChaveDoNome(ZPSemSufixosDeEdicao(disco)) isEqualToString:chaveAlbum]) continue;
+        if (duracao > 0 && fabs([ZPSeFor(t[@"trackTimeMillis"], [NSNumber class]) doubleValue] / 1000.0 - duracao) >= 1.5) continue;
+        NSString *endereco = ZPSeFor(t[@"previewUrl"], [NSString class]);
+        if (endereco.length) return endereco;
+    }
+    return nil;
+}
+
 + (void)excertoDe:(NSString *)artista album:(NSString *)album titulo:(NSString *)titulo duracao:(double)duracao
         concluido:(void (^)(NSURL *_Nullable))concluido {
     dispatch_async([self fila], ^{
         NSDictionary *faixa = [self faixaDe:artista album:album titulo:titulo duracao:duracao todas:NULL];
-        NSString *endereco = ZPSeFor(faixa[@"previewUrl"], [NSString class]);
+        NSString *endereco = ZPSeFor(faixa[@"previewUrl"], [NSString class]) ?: [self excertoPelaCancao:artista album:album
+                                                                                                titulo:titulo duracao:duracao];
         NSData *som = endereco ? [self pedir:[NSURL URLWithString:endereco]] : nil;
         NSURL *ficheiro = nil;
         if (som.length) {

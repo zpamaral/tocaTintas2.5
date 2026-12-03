@@ -5161,13 +5161,24 @@ static NSString *ZPNomeDaEstacao(NSString *artista, NSString *titulo, NSString *
     self.pidAAssumirDoMusica = pid.length ? pid : nil;
     self.estacaoAPreparar = YES;
     dispatch_async(self.filaDaFonoteca, ^{
-        NSString *uuid = nil;
+        NSString *uuid = nil, *daCopia = nil;
         if ([self abrirFonoteca]) {
             uuid = ZPFonotecaValor(self.fonoteca,
                 "SELECT fm.musica FROM faixas_musica fm"
                 " WHERE (fm.pid = ?5 OR (fm.artista = ?1 AND fm.album = ?2 AND fm.titulo = ?3 AND ABS(fm.duracao - ?4) < 1.0))"
                 "   AND EXISTS (SELECT 1 FROM ficheiros f WHERE f.musica = fm.musica AND f.caminho IS NOT NULL)"
                 " ORDER BY fm.pid = ?5 DESC LIMIT 1", args);
+            // O Música toca do catálogo («URL track») uma canção que também tem
+            // na biblioteca: a cópia da biblioteca, se o mapa a tiver assinada,
+            // dá uma semente melhor do que o excerto de 30 s. A duração do
+            // catálogo vem em segundos inteiros, daí os 1,5 s.
+            if (![uuid isKindOfClass:[NSString class]] && !daBiblioteca) {
+                daCopia = ZPFonotecaValor(self.fonoteca,
+                    "SELECT fm.pid FROM faixas_musica fm"
+                    " WHERE fm.pid NOT LIKE 'catalogo:%' AND fm.pid <> ?5"
+                    "   AND fm.artista = ?1 AND fm.album = ?2 AND fm.titulo = ?3 AND ABS(fm.duracao - ?4) < 1.5"
+                    " LIMIT 1", args);
+            }
         }
         dispatch_async(dispatch_get_main_queue(), ^{
             self.estacaoAPreparar = NO;
@@ -5202,6 +5213,11 @@ static NSString *ZPNomeDaEstacao(NSString *artista, NSString *titulo, NSString *
                 // A semente fica à cabeça da lista, como linha «musica:».
                 [self correrEstacaoCom:[@"musica:" stringByAppendingString:pid] nome:nome manterSemente:YES apagar:nil
                            seNaoHouver:peloExcerto];
+            } else if ([daCopia isKindOfClass:[NSString class]] && [[NSFileManager defaultManager] fileExistsAtPath:mapa]) {
+                // A cópia é a semente mas não entra na lista: a canção já está a
+                // tocar, pela faixa do catálogo, e a estação segue depois dela.
+                [self correrEstacaoCom:[@"musica:" stringByAppendingString:daCopia.uppercaseString] nome:nome manterSemente:NO
+                                apagar:nil seNaoHouver:peloExcerto];
             } else {
                 peloExcerto();
             }
