@@ -1670,7 +1670,19 @@ def importar():
     with open(os.path.join(RASCUNHOS, 'contagens_por_importar.tsv'), 'w') as o:
         for n, a, k in sorted(falhas, reverse=True): o.write(f'{n}\t{a}\t{k}\n')
 
+# Uma excepção por apanhar sai com 70 (EX_SOFTWARE), não com o 1 do Python:
+# para o tocaTintas, 1 é «correu, com problemas avisados» e conta como feito;
+# 70 é «rebentou», e o que estava por registar volta a ser tentado. Em
+# 2026-12-03 um TypeError no registo do Segredo saiu com 1 e o FSEvents deu as
+# mudanças por vistas.
+def _rebentou(tipo, valor, rasto):
+    sys.__excepthook__(tipo, valor, rasto)
+    if issubclass(tipo, KeyboardInterrupt): return
+    sys.stdout.flush(); sys.stderr.flush()
+    os._exit(70)
+
 if __name__ == '__main__':
+    sys.excepthook = _rebentou
     cmd = sys.argv[1] if len(sys.argv) > 1 else ''
     if cmd == 'construir': construir()
     elif cmd == 'etiquetar': etiquetar(sys.argv[2:])

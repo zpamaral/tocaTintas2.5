@@ -389,6 +389,10 @@ static WavpackStreamReader memoryReader = {
 // O último evento do FSEvents que chegou; guarda-se (fsEventsUltimoId) quando
 // nada do que ele trouxe ficou por registar — ver -startWatchingSongsDirectory.
 @property (nonatomic) FSEventStreamEventId ultimoEventoVisto;
+// As pastas de um registo que rebentou (o fonoteca.py saiu com outra coisa que
+// 0 ou 1). Enquanto houver, o último evento não se guarda — o arranque seguinte
+// volta a entregá-las — e entram no próximo registo que corra.
+@property (nonatomic, strong) NSMutableSet<NSString *> *caminhosQueFalharam;
 - (void)guardarUltimoEventoDoFSEvents;
 // A janela das ligações abriu com um registo a correr: sincroniza-se quando
 // ele acabar (ver -sincronizarParaAsLigacoes).
@@ -10916,6 +10920,7 @@ static void ZPSongsDirectoryEventsCallback(ConstFSEventStreamRef streamRef,
 
 - (void)guardarUltimoEventoDoFSEvents {
     if (self.ultimoEventoVisto == 0 || self.watchedDirectoryPath.length == 0) return;
+    if (self.caminhosQueFalharam.count > 0) return;   // ainda por registar
     NSUserDefaults *preferencias = [NSUserDefaults standardUserDefaults];
     [preferencias setObject:@((unsigned long long)self.ultimoEventoVisto) forKey:kZPFSEventsUltimoId];
     [preferencias setObject:self.watchedDirectoryPath forKey:kZPFSEventsPasta];
@@ -11088,6 +11093,12 @@ static NSFileHandle *ZPRegistoParaAcrescentar(NSString *caminho) {
     if (self.registoTask) return;
 
     NSString *raiz = [self loadSongsDirectoryPath];
+    // As de um registo que rebentou vão à boleia deste (sem ciclo de repetições:
+    // só voltam quando outra coisa pede um registo).
+    if (self.caminhosPorRegistar.count > 0 && self.caminhosQueFalharam.count > 0) {
+        [self.caminhosPorRegistar unionSet:self.caminhosQueFalharam];
+        [self.caminhosQueFalharam removeAllObjects];
+    }
     NSSet<NSString *> *caminhos = [self.caminhosPorRegistar copy];
     [self.caminhosPorRegistar removeAllObjects];
     if (caminhos.count == 0 || raiz.length == 0) return;
@@ -11131,6 +11142,12 @@ static NSFileHandle *ZPRegistoParaAcrescentar(NSString *caminho) {
         int estado = acabou.terminationStatus;
         dispatch_async(dispatch_get_main_queue(), ^{
             if (weakSelf.registoTask == acabou) weakSelf.registoTask = nil;
+            // Rebentou (70, ou qualquer outro que não 0 ou 1): estas pastas ficam
+            // por registar.
+            if (estado != 0 && estado != 1) {
+                if (!weakSelf.caminhosQueFalharam) weakSelf.caminhosQueFalharam = [NSMutableSet set];
+                [weakSelf.caminhosQueFalharam unionSet:caminhos];
+            }
             // Correu (0, ou 1 com problemas que ficam avisados) e nada ficou por
             // registar: os eventos até aqui já não precisam de voltar.
             if ((estado == 0 || estado == 1) && weakSelf.caminhosPorRegistar.count == 0 && !weakSelf.registoTask) {
