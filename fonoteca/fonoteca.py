@@ -1202,7 +1202,10 @@ def fundir_discos(db, idx, est, cddb=None):
                 db.execute('DELETE FROM musicas WHERE id=?', (mid,))
         est['músicas de CD fundidas numa versão local'] += 1
 
-def ligar_disco(cddb):
+# Não confundir com o ligar_disco(db, e, mid) do registo, que liga um ficheiro
+# à sua faixa de CD: em 2026-12-02 esta chamava-se igual, tapou-a, e o registo
+# de qualquer ficheiro com CDDB rebentava (visto no Segredo, a 2026-12-03).
+def fundir_disco(cddb):
     """O tocaTintas, quando um disco entra sem pasta na fonoteca: funde as
     músicas que acabou de criar para ele nas versões locais certas."""
     if not re.fullmatch(r'[0-9a-f]{8}', cddb or ''): sys.exit(f'CDDB inválido: {cddb!r}')
@@ -1677,7 +1680,7 @@ if __name__ == '__main__':
     elif cmd == 'migrar': migrar()
     elif cmd == 'sincronizar-musica': sys.exit(sincronizar_musica())
     elif cmd == 'ouvir-musica' and len(sys.argv) == 9: sys.exit(ouvir_musica(*sys.argv[2:]))
-    elif cmd == 'ligar-disco' and len(sys.argv) == 3: sys.exit(ligar_disco(sys.argv[2].lower()))
+    elif cmd == 'ligar-disco' and len(sys.argv) == 3: sys.exit(fundir_disco(sys.argv[2].lower()))
     elif cmd == 'consistencia': sys.exit(consistencia())
     elif cmd == 'historico-apple': sys.exit(historico_apple(sys.argv[2:]))
     else: sys.exit(__doc__)
