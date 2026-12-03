@@ -385,18 +385,18 @@
 		1F37C8C92CD5491A00346A66 /* Resources */ = {
 			isa = PBXGroup;
 			children = (
-				1F26DC4130A8AF41008B82F3 /* clap_audio.mlmodelc */,
-				1F26DC4230A8AF41008B82F3 /* vectorizar */,
-				1F94052E30BF404F00CB0E7E /* riporinador */,
+				1F37C8C72CD5486600346A66 /* config_fifo */,
 				1FBE937B2D0B130E00E14743 /* placeholder.png */,
 				1F73F9C12CFE0C2D007C70AD /* refresh_icon.png */,
-				1FF2BD3E2CEF75CE009726BF /* ListAudioDevices */,
-				1F17F25130C15FC9000C1933 /* fonoteca.py */,
+				1F26DC4130A8AF41008B82F3 /* clap_audio.mlmodelc */,
 				1F7E10AE30432D7E00C86ED4 /* eq_autoeq.tgz */,
-				1FC8C3ED2CE4C1A200271175 /* raop_play */,
+				1F17F25130C15FC9000C1933 /* fonoteca.py */,
 				1F75D8DF2EE994110005EE27 /* bs2b_bridge */,
 				1F37C8C42CD5446700346A66 /* cava */,
-				1F37C8C72CD5486600346A66 /* config_fifo */,
+				1FF2BD3E2CEF75CE009726BF /* ListAudioDevices */,
+				1FC8C3ED2CE4C1A200271175 /* raop_play */,
+				1F94052E30BF404F00CB0E7E /* riporinador */,
+				1F26DC4230A8AF41008B82F3 /* vectorizar */,
 			);
 			path = Resources;
 			sourceTree = "<group>";
