@@ -178,7 +178,7 @@ svg.esquema{display:block;width:100%;height:auto;max-width:720px}
 <p>Dentro dessa pasta principal poderá estar <code>.fonoteca.sqlite</code>, a base de dados mantida pelo <strong>verificar_md5IV.sh</strong> e pelo <strong>fonoteca.py</strong>. Nessa base de dados, cada música tem um UUID, que é o mesmo na etiqueta <code>FONOTECA_ID</code> do ficheiro e na faixa do CD donde veio. O tocaTintas acrescenta-lhe o número de audições e os discos que tocou antes de terem sido riporinados. Quando preenche um campo, só o faz se ele estiver vazio, e nunca apaga nem substitui informação (ver <a href="#base-da-fonoteca"><strong>A BASE DE DADOS DA FONOTECA</strong></a>).</p>
 <p>A base de dados pode estar num disco externo mesmo que esteja em pausa. Todo o fluxo de acesso à base de dados passa por uma fila própria, fora do thread principal, e se a base de dados não estiver disponível, o tocaTintas continuará a tentar actualizar a base de dados até ao disco acordar ou ser outra vez montado.</p>
 <h3>Registo automático</h3>
-<p>Um álbum novo, ou uma pasta que tenha mudado de nome ou de sítio, entrará na base de dados sem ser preciso correr manualmente quaisquer programas. O tocaTintas acompanha a pasta de música pelo FSEvents do macOS e, quando ela ficar um minuto sem mudanças, correrá automaticamente o <code>fonoteca.py registar</code> nas as pastas que mudaram. O minuto de espera existe porque um rip ou um corte escrevem durante muito tempo, e o registo pode gravar o <code>FONOTECA_ID</code> nos ficheiros, o que nunca deve acontecer num ficheiro incompleto.</p>
+<p>Um álbum novo, ou uma pasta que tenha mudado de nome ou de sítio, entrará na base de dados sem ser preciso correr manualmente quaisquer programas. O tocaTintas acompanha a pasta de música pelo FSEvents do macOS e, quando ela ficar um minuto sem mudanças, correrá automaticamente o <code>fonoteca.py registar</code> nas pastas que mudaram. O que mudar com o tocaTintas fechado também entra: ao abrir, ele retoma o FSEvents no ponto em que o deixou, e o macOS entrega-lhe o que se passou entretanto. O minuto de espera existe porque um rip ou um corte escrevem durante muito tempo, e o registo pode gravar o <code>FONOTECA_ID</code> nos ficheiros, o que nunca deve acontecer num ficheiro incompleto.</p>
 <p>O registo trata dos ficheiros novos, dos que mudaram de sítio (reconhecidos pelo MD5 do áudio e pelo <code>FONOTECA_ID</code>), dos que desapareceram e das audições que não tenham ficheiro. Não verifica a integridade da informação do áudio, que continua a ser trabalho do verificar_md5IV.sh via determinação e comparação de MD5. A saída fica em <code>registar.log</code>. Se houver ficheiros com problemas, ou se o registo não chegar a correr, aparecerá uma notificação.</p>
 <p>As MD5 do áudio guardam-se num único <code>.md5sum.txt</code>, na pasta da base de dados (<code>CDs/</code>). O verificar_md5IV.sh refá-lo a partir da base de dados de cada vez que corre, e apagará os <code>.md5sum.txt</code> antigos que encontre nas subpastas.</p>
 <h3>Verificação diária</h3>
@@ -692,7 +692,7 @@ end repeat</code></pre>
 <p class="rotulo"><strong>preferências, chave ZPDesvioDosLeitoresCD</strong></p>
 <p>O desvio de leitura medido para cada modelo de leitor de CD, em amostras. O <strong>Processar CD…</strong> usa-o nos discos que o AccurateRip não tem.</p>
 <p class="rotulo"><strong>preferências, chave fonotecaPy</strong></p>
-<p>Outro caminho para o <code>fonoteca.py</code>, que por omissão é <code>/usr/local/bin/fonoteca.py</code>. Muda-se com <code>defaults write</code>.</p>
+<p>Outro caminho para o <code>fonoteca.py</code>, que por omissão é o que vem dentro do tocaTintas (<code>Contents/Resources/fonoteca.py</code>). Muda-se com <code>defaults write</code>, para ensaios.</p>
 <p class="rotulo"><strong>~/Sites/now_playing.html</strong>, <strong>~/Sites/cover.png</strong></p>
 <p>A página da faixa a tocar.</p>
 <p class="rotulo"><strong>tocaTintas.app/Contents/Resources/</strong></p>
@@ -705,7 +705,7 @@ end repeat</code></pre>
 <li>O CamillaDSP em <code>/usr/local/bin</code>, para o tratamento dos auriculares.</li>
 <li>Acesso à rede local, para descobrir os receptores AirPlay.</li>
 <li>Autorização para controlar o Música, para acertar a frequência do BlackHole ao gravar, mostrar o Música na janela e contar as suas audições.</li>
-<li>O <code>fonoteca.py</code> e o Python 3.14 em <code>/usr/local/bin</code>, para o registo automático na fonoteca e para as audições do Música.</li>
+<li>O Python 3.14 em <code>/usr/local/bin</code>, com o <code>mutagen</code>, para o <code>fonoteca.py</code> (que vem dentro do tocaTintas): o registo automático na fonoteca e as audições do Música. O <code>/usr/local/bin/fonoteca.py</code> é uma ligação simbólica para o do tocaTintas, para o <code>verificar_md5IV.sh</code> e para o correr à mão.</li>
 </ul>
 
 <h2 id="ver-tambem">Ver também</h2>

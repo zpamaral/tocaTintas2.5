@@ -386,6 +386,10 @@ static WavpackStreamReader memoryReader = {
 @property (nonatomic, strong) NSMutableSet<NSString *> *caminhosPorRegistar;
 @property (nonatomic, assign) NSUInteger geracaoDoRegisto;
 @property (nonatomic, strong) NSTask *registoTask;
+// O último evento do FSEvents que chegou; guarda-se (fsEventsUltimoId) quando
+// nada do que ele trouxe ficou por registar — ver -startWatchingSongsDirectory.
+@property (nonatomic) FSEventStreamEventId ultimoEventoVisto;
+- (void)guardarUltimoEventoDoFSEvents;
 // A janela das ligações abriu com um registo a correr: sincroniza-se quando
 // ele acabar (ver -sincronizarParaAsLigacoes).
 @property (nonatomic) BOOL sincronizarDepoisDoRegisto;
@@ -10699,6 +10703,9 @@ static NSSet<NSString *> *ZPSupportedAudioExtensions(void) {
     return extensions;
 }
 
+static NSString *const kZPFSEventsUltimoId = @"fsEventsUltimoId";
+static NSString *const kZPFSEventsPasta = @"fsEventsPasta";
+
 // Callback do FSEvents: chamado na fila principal (ver -startWatchingSongsDirectory).
 // Só as alterações que possam mexer na *lista* de faixas é que forçam uma releitura.
 // Reler a árvore custa centenas de milissegundos de thread principal, portanto vale
@@ -10725,7 +10732,14 @@ static void ZPSongsDirectoryEventsCallback(ConstFSEventStreamRef streamRef,
                                                     kFSEventStreamEventFlagMount |
                                                     kFSEventStreamEventFlagUnmount |
                                                     kFSEventStreamEventFlagUserDropped |
-                                                    kFSEventStreamEventFlagKernelDropped;
+                                                    kFSEventStreamEventFlagKernelDropped |
+                                                    kFSEventStreamEventFlagEventIdsWrapped;
+
+    // O ponto até onde se viu, para o arranque seguinte retomar daqui.
+    for (size_t i = 0; i < numEvents; i++) {
+        if (eventFlags[i] & kFSEventStreamEventFlagHistoryDone) continue;
+        if (eventIds[i] > controller.ultimoEventoVisto) controller.ultimoEventoVisto = eventIds[i];
+    }
 
     // Só estas mexem na lista. Escrever dentro de um ficheiro que já existe, ou
     // mudar-lhe metadados, atributos estendidos ou dono, deixa a lista igual.
@@ -10768,6 +10782,9 @@ static void ZPSongsDirectoryEventsCallback(ConstFSEventStreamRef streamRef,
 
     if (caminhos.count > 0 || registarTudo) {
         [controller agendarRegistoNaFonoteca:caminhos tudo:registarTudo];
+    } else if (controller.caminhosPorRegistar.count == 0 && !controller.registoTask) {
+        // Nada por registar: estes eventos já não precisam de voltar.
+        [controller guardarUltimoEventoDoFSEvents];
     }
 
     if (!affectsLibrary) {
@@ -10816,6 +10833,22 @@ static void ZPSongsDirectoryEventsCallback(ConstFSEventStreamRef streamRef,
 
     [self stopWatchingSongsDirectory];
 
+    // Retoma-se do último evento guardado para esta pasta: o que mudou com o
+    // tocaTintas fechado (um álbum copiado, uma pasta renomeada) chega agora
+    // como se acabasse de acontecer, e o registo na fonoteca trata dele. O
+    // histórico é o do próprio volume (.fseventsd); se se perdeu, ou o volume
+    // mudou noutro Mac, vem um MustScanSubDirs e regista-se tudo. Sem ponto
+    // guardado (a primeira vez, ou outra pasta), começa-se agora e guarda-se
+    // este, para o arranque seguinte. Antes era sempre «agora», e o que entrava
+    // com o tocaTintas fechado ficava fora da base até se mexer na pasta.
+    NSUserDefaults *preferencias = [NSUserDefaults standardUserDefaults];
+    FSEventStreamEventId desde = kFSEventStreamEventIdSinceNow;
+    unsigned long long guardado = [[preferencias objectForKey:kZPFSEventsUltimoId] unsignedLongLongValue];
+    if (guardado > 0 && [[preferencias stringForKey:kZPFSEventsPasta] isEqualToString:directoryPath]) {
+        desde = (FSEventStreamEventId)guardado;
+    }
+    self.ultimoEventoVisto = (desde == kFSEventStreamEventIdSinceNow) ? FSEventsGetCurrentEventId() : desde;
+
     FSEventStreamContext context = {0, (__bridge void *)self, NULL, NULL, NULL};
     // kFSEventStreamCreateFlagWatchRoot avisa-nos se a própria pasta for movida,
     // renomeada, ou se o volume for desmontado e voltar a montar.
@@ -10832,7 +10865,7 @@ static void ZPSongsDirectoryEventsCallback(ConstFSEventStreamRef streamRef,
                                                   &ZPSongsDirectoryEventsCallback,
                                                   &context,
                                                   (__bridge CFArrayRef)@[directoryPath],
-                                                  kFSEventStreamEventIdSinceNow,
+                                                  desde,
                                                   2.0,   // segundos de latência, para agrupar cópias grandes
                                                   flags);
     if (!stream) {
@@ -10855,10 +10888,21 @@ static void ZPSongsDirectoryEventsCallback(ConstFSEventStreamRef streamRef,
 
     self.directoryEventStream = stream;
     self.watchedDirectoryPath = directoryPath;
+    if (desde == kFSEventStreamEventIdSinceNow) [self guardarUltimoEventoDoFSEvents];
+    #ifdef DEBUG
+    else NSLog(@"FSEvents: a retomar do evento %llu.", (unsigned long long)desde);
+    #endif
 
     #ifdef DEBUG
     NSLog(@"A vigiar alterações em: %@", directoryPath);
     #endif
+}
+
+- (void)guardarUltimoEventoDoFSEvents {
+    if (self.ultimoEventoVisto == 0 || self.watchedDirectoryPath.length == 0) return;
+    NSUserDefaults *preferencias = [NSUserDefaults standardUserDefaults];
+    [preferencias setObject:@((unsigned long long)self.ultimoEventoVisto) forKey:kZPFSEventsUltimoId];
+    [preferencias setObject:self.watchedDirectoryPath forKey:kZPFSEventsPasta];
 }
 
 - (void)stopWatchingSongsDirectory {
@@ -10889,11 +10933,15 @@ static void ZPSongsDirectoryEventsCallback(ConstFSEventStreamRef streamRef,
 // segundo registo; esse já não encontra nada por fazer e não escreve.
 static const NSTimeInterval ZPEsperaDoRegisto = 60.0;
 
-// fonoteca.py e o python que o corre. O caminho do script pode mudar-se com
-// «defaults write <id da app> fonotecaPy <caminho>».
+// fonoteca.py e o python que o corre. O script vem nos Resources da app (a
+// fonte está em fonoteca/ no projecto), sempre na versão que o código espera;
+// o /usr/local/bin/fonoteca.py é uma ligação simbólica para ele, para o
+// verificar_md5IV.sh e para o correr à mão. O caminho pode mudar-se com
+// «defaults write <id da app> fonotecaPy <caminho>», para ensaios.
 static NSString *ZPCaminhoDoFonotecaPy(void) {
     NSString *p = [[NSUserDefaults standardUserDefaults] stringForKey:@"fonotecaPy"];
-    return p.length ? p.stringByExpandingTildeInPath : @"/usr/local/bin/fonoteca.py";   // ao lado do verificar
+    if (p.length) return p.stringByExpandingTildeInPath;
+    return [[NSBundle mainBundle] pathForResource:@"fonoteca" ofType:@"py"] ?: @"/usr/local/bin/fonoteca.py";
 }
 static NSString *const ZPPythonDaFonoteca = @"/usr/local/bin/python3.14";
 
@@ -11067,6 +11115,11 @@ static NSFileHandle *ZPRegistoParaAcrescentar(NSString *caminho) {
         int estado = acabou.terminationStatus;
         dispatch_async(dispatch_get_main_queue(), ^{
             if (weakSelf.registoTask == acabou) weakSelf.registoTask = nil;
+            // Correu (0, ou 1 com problemas que ficam avisados) e nada ficou por
+            // registar: os eventos até aqui já não precisam de voltar.
+            if ((estado == 0 || estado == 1) && weakSelf.caminhosPorRegistar.count == 0 && !weakSelf.registoTask) {
+                [weakSelf guardarUltimoEventoDoFSEvents];
+            }
             #ifdef DEBUG
             NSLog(@"[Fonoteca] registar acabou (%d): %@", estado, pastas);
             #endif
