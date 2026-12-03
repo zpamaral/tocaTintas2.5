@@ -172,7 +172,7 @@
 		1F94052930B3070800CB0E7E /* ZPContagens.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = ZPContagens.m; sourceTree = "<group>"; };
 		1F94052B30BF3FDC00CB0E7E /* ZPImportarCD.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = ZPImportarCD.h; sourceTree = "<group>"; };
 		1F94052C30BF3FDC00CB0E7E /* ZPImportarCD.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = ZPImportarCD.m; sourceTree = "<group>"; };
-		1F94052E30BF404F00CB0E7E /* riporinador */ = {isa = PBXFileReference; lastKnownFileType = "compiled.mach-o.executable"; name = riporinador; path = Resources/riporinador; sourceTree = "<group>"; };
+		1F94052E30BF404F00CB0E7E /* riporinador */ = {isa = PBXFileReference; lastKnownFileType = "compiled.mach-o.executable"; path = riporinador; sourceTree = "<group>"; };
 		1FA3F84630940D8500ACF01D /* ZPBarraDeProgresso.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = ZPBarraDeProgresso.h; sourceTree = "<group>"; };
 		1FA3F84730940D8500ACF01D /* ZPBarraDeProgresso.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = ZPBarraDeProgresso.m; sourceTree = "<group>"; };
 		1FA3F84930949C2000ACF01D /* ZPPosGravacao.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = ZPPosGravacao.h; sourceTree = "<group>"; };
@@ -271,7 +271,6 @@
 		1F12F2992C7C85480064C694 = {
 			isa = PBXGroup;
 			children = (
-				1F94052E30BF404F00CB0E7E /* riporinador */,
 				1FE1EEA43095D17A000A0DAE /* tocaTintas.help */,
 				1F12F2A42C7C85480064C694 /* tocaTintas */,
 				1F37C8C92CD5491A00346A66 /* Resources */,
@@ -388,6 +387,7 @@
 			children = (
 				1F26DC4130A8AF41008B82F3 /* clap_audio.mlmodelc */,
 				1F26DC4230A8AF41008B82F3 /* vectorizar */,
+				1F94052E30BF404F00CB0E7E /* riporinador */,
 				1FBE937B2D0B130E00E14743 /* placeholder.png */,
 				1F73F9C12CFE0C2D007C70AD /* refresh_icon.png */,
 				1FF2BD3E2CEF75CE009726BF /* ListAudioDevices */,
