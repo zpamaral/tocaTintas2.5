@@ -2161,8 +2161,10 @@ static const CGFloat kZPLarguraMaximaDoPopoverDeAirPlay = 340;
     self.selectedDeviceName = nil;
 }
 
-// As colunas do Mac: o aparelho integrado (transporte «built-in») que tem
-// canais de saída. O microfone também é integrado, mas não tem saída. Antes
+// As colunas do Mac: o aparelho integrado (transporte «built-in») com uma
+// saída de terminal «altifalante». O microfone também é integrado, mas não tem
+// saída; os auscultadores ligados à ficha aparecem como outro aparelho
+// integrado («Auscultadores externos»), com terminal «auscultadores». Antes
 // pedia-se a lista ao ListAudioDevices e procurava-se o nome, em inglês ou em
 // português; assim não se lança processo nenhum nem se depende da língua.
 static AudioObjectID ZPColunasIntegradas(void) {
@@ -2194,8 +2196,25 @@ static AudioObjectID ZPColunasIntegradas(void) {
             kAudioObjectPropertyElementMain
         };
         UInt32 tamanhoSaidas = 0;
-        if (AudioObjectGetPropertyDataSize(aparelhos[i], &enderecoSaidas, 0, NULL, &tamanhoSaidas) == noErr && tamanhoSaidas > 0) {
-            return aparelhos[i];
+        if (AudioObjectGetPropertyDataSize(aparelhos[i], &enderecoSaidas, 0, NULL, &tamanhoSaidas) != noErr || tamanhoSaidas == 0) continue;
+        UInt32 nSaidas = tamanhoSaidas / sizeof(AudioStreamID);
+        AudioStreamID saidas[nSaidas];
+        if (AudioObjectGetPropertyData(aparelhos[i], &enderecoSaidas, 0, NULL, &tamanhoSaidas, saidas) != noErr) continue;
+        nSaidas = tamanhoSaidas / sizeof(AudioStreamID);
+
+        for (UInt32 j = 0; j < nSaidas; j++) {
+            UInt32 terminal = 0, tt = sizeof(terminal);
+            AudioObjectPropertyAddress enderecoTerminal = {
+                kAudioStreamPropertyTerminalType,
+                kAudioObjectPropertyScopeGlobal,
+                kAudioObjectPropertyElementMain
+            };
+            // No macOS 27 o terminal vem com o código USB (0x301 altifalante,
+            // 0x302 auscultadores), não com o 'spkr' das constantes.
+            if (AudioObjectGetPropertyData(saidas[j], &enderecoTerminal, 0, NULL, &tt, &terminal) == noErr
+                && (terminal == kAudioStreamTerminalTypeSpeaker || terminal == 0x301)) {
+                return aparelhos[i];
+            }
         }
     }
     return 0;
