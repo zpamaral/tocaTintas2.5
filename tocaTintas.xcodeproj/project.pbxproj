@@ -69,7 +69,6 @@
 		1FE43C333073B7A20030BCFC /* ZPEtiquetaDeslizante.m in Sources */ = {isa = PBXBuildFile; fileRef = 1FE43C323073B7A20030BCFC /* ZPEtiquetaDeslizante.m */; };
 		1FE4A9A6E517F886FFB90E7F /* ZPLigacoesDoMusicaWindowController.m in Sources */ = {isa = PBXBuildFile; fileRef = 1FE4194DE889044F9592974F /* ZPLigacoesDoMusicaWindowController.m */; };
 		1FE94C532C7CDAE700C3EF4E /* HistogramView.m in Sources */ = {isa = PBXBuildFile; fileRef = 1FE94C522C7CDAE700C3EF4E /* HistogramView.m */; };
-		1FF2BD3F2CEF75CE009726BF /* ListAudioDevices in Resources */ = {isa = PBXBuildFile; fileRef = 1FF2BD3E2CEF75CE009726BF /* ListAudioDevices */; };
 		9E7D6D52EBF61BE8A212D080 /* libPods-tocaTintas.a in Frameworks */ = {isa = PBXBuildFile; fileRef = 17E8DA888F4D64ACE9A45A1E /* libPods-tocaTintas.a */; };
 		9E858D35D0E211A8D8570530 /* libsqlite3.tbd in Frameworks */ = {isa = PBXBuildFile; fileRef = A97E0AAEB647324D9ADEB740 /* libsqlite3.tbd */; };
 /* End PBXBuildFile section */
@@ -210,7 +209,6 @@
 		1FF29C712CA71FCB00FE2CAB /* ru */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = ru; path = ru.lproj/Localizable.strings; sourceTree = "<group>"; };
 		1FF2BC7C2E358EA900133BF3 /* QuickLook.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = QuickLook.framework; path = System/Library/Frameworks/QuickLook.framework; sourceTree = SDKROOT; };
 		1FF2BC7E2E358EF200133BF3 /* QuickLookUI.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = QuickLookUI.framework; path = System/Library/Frameworks/QuickLookUI.framework; sourceTree = SDKROOT; };
-		1FF2BD3E2CEF75CE009726BF /* ListAudioDevices */ = {isa = PBXFileReference; lastKnownFileType = "compiled.mach-o.executable"; path = ListAudioDevices; sourceTree = "<group>"; };
 		A97E0AAEB647324D9ADEB740 /* libsqlite3.tbd */ = {isa = PBXFileReference; lastKnownFileType = "sourcecode.text-based-dylib-definition"; name = libsqlite3.tbd; path = usr/lib/libsqlite3.tbd; sourceTree = SDKROOT; };
 		BB9A1BD9A7E59D78853E2EE8 /* Pods-tocaTintas.release.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-tocaTintas.release.xcconfig"; path = "Target Support Files/Pods-tocaTintas/Pods-tocaTintas.release.xcconfig"; sourceTree = "<group>"; };
 		F444ADD308D793289E02B933 /* Pods-tocaTintas.debug.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-tocaTintas.debug.xcconfig"; path = "Target Support Files/Pods-tocaTintas/Pods-tocaTintas.debug.xcconfig"; sourceTree = "<group>"; };
@@ -393,7 +391,6 @@
 				1F17F25130C15FC9000C1933 /* fonoteca.py */,
 				1F75D8DF2EE994110005EE27 /* bs2b_bridge */,
 				1F37C8C42CD5446700346A66 /* cava */,
-				1FF2BD3E2CEF75CE009726BF /* ListAudioDevices */,
 				1FC8C3ED2CE4C1A200271175 /* raop_play */,
 				1F94052E30BF404F00CB0E7E /* riporinador */,
 				1F26DC4230A8AF41008B82F3 /* vectorizar */,
@@ -569,7 +566,6 @@
 				1FBE937C2D0B130E00E14743 /* placeholder.png in Resources */,
 				1F73F9C22CFE0C2D007C70AD /* refresh_icon.png in Resources */,
 				1F04EB2E2E5BBA9500323023 /* audio_stuff_info in Resources */,
-				1FF2BD3F2CEF75CE009726BF /* ListAudioDevices in Resources */,
 				1F75D8E02EE994110005EE27 /* bs2b_bridge in Resources */,
 				1FC8C3EE2CE4C1A300271175 /* raop_play in Resources */,
 				1F10D08C308A484A005ADBA1 /* tocaTintas.sdef in Resources */,
