@@ -1025,7 +1025,7 @@ A página da faixa a tocar.
 
 **tocaTintas.app/Contents/Resources/**
 
-O **bs2b_bridge**, o **raop_play**, o **riporinador**, o **cava** e o **ListAudioDevices**, o **vectorizar** e o seu modelo (**clap_audio.mlmodelc**, 136 MB), o **tocaTintas.sdef**, que é o dicionário AppleScript, e o **tocaTintas.help**, o livro de ajuda com este manual.
+O **bs2b_bridge**, o **raop_play**, o **riporinador**, o **cava**, o **vectorizar** e o seu modelo (**clap_audio.mlmodelc**, 136 MB), o **tocaTintas.sdef**, que é o dicionário AppleScript, e o **tocaTintas.help**, o livro de ajuda com este manual.
 
 <a id="requisitos"></a>
 

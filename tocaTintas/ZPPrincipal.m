@@ -2161,72 +2161,51 @@ static const CGFloat kZPLarguraMaximaDoPopoverDeAirPlay = 340;
     self.selectedDeviceName = nil;
 }
 
-- (BOOL)setMute:(BOOL)mute {
-    // Path to the audio_stuff_info executable in the Resources directory
-    NSString *audioStuffPath = [[NSBundle mainBundle] pathForResource:@"ListAudioDevices" ofType:nil];
-    
-    if (!audioStuffPath) {
-        #ifdef DEBUG
-        NSLog(@"[Mute] Failed to locate audio_stuff_info executable in Resources.");
-        #endif
-        return NO;
-    }
+// As colunas do Mac: o aparelho integrado (transporte «built-in») que tem
+// canais de saída. O microfone também é integrado, mas não tem saída. Antes
+// pedia-se a lista ao ListAudioDevices e procurava-se o nome, em inglês ou em
+// português; assim não se lança processo nenhum nem se depende da língua.
+static AudioObjectID ZPColunasIntegradas(void) {
+    AudioObjectPropertyAddress endereco = {
+        kAudioHardwarePropertyDevices,
+        kAudioObjectPropertyScopeGlobal,
+        kAudioObjectPropertyElementMain
+    };
+    UInt32 tamanho = 0;
+    if (AudioObjectGetPropertyDataSize(kAudioObjectSystemObject, &endereco, 0, NULL, &tamanho) != noErr || tamanho == 0) return 0;
+    UInt32 quantos = tamanho / sizeof(AudioObjectID);
+    AudioObjectID aparelhos[quantos];
+    if (AudioObjectGetPropertyData(kAudioObjectSystemObject, &endereco, 0, NULL, &tamanho, aparelhos) != noErr) return 0;
+    quantos = tamanho / sizeof(AudioObjectID);
 
-    // Run the audio_stuff_info executable
-    NSTask *task = [[NSTask alloc] init];
-    task.launchPath = audioStuffPath;
-    
-    NSPipe *outputPipe = [NSPipe pipe];
-    task.standardOutput = outputPipe;
-    task.standardError = outputPipe;
+    for (UInt32 i = 0; i < quantos; i++) {
+        UInt32 transporte = 0, t = sizeof(transporte);
+        AudioObjectPropertyAddress enderecoTransporte = {
+            kAudioDevicePropertyTransportType,
+            kAudioObjectPropertyScopeGlobal,
+            kAudioObjectPropertyElementMain
+        };
+        if (AudioObjectGetPropertyData(aparelhos[i], &enderecoTransporte, 0, NULL, &t, &transporte) != noErr) continue;
+        if (transporte != kAudioDeviceTransportTypeBuiltIn) continue;
 
-    NSFileHandle *fileHandle = [outputPipe fileHandleForReading];
-    
-    @try {
-        [task launch];
-        [task waitUntilExit];
-    } @catch (NSException *exception) {
-        #ifdef DEBUG
-        NSLog(@"[Mute] Failed to execute audio_stuff_info: %@", exception.reason);
-        #endif
-        return NO;
-    }
-    
-    // Read and parse the output
-    NSData *outputData = [fileHandle readDataToEndOfFile];
-    NSString *output = [[NSString alloc] initWithData:outputData encoding:NSUTF8StringEncoding];
-    
-    if (!output || [output length] == 0) {
-        #ifdef DEBUG
-        NSLog(@"[Mute] No output from audio_stuff_info.");
-        #endif
-        return NO;
-    }
-    
-    // Search for the line containing "Built-in Output" or "Saída integrada"
-    __block AudioObjectID targetDevice = 0;
-    NSArray<NSString *> *lines = [output componentsSeparatedByString:@"\n"];
-    [lines enumerateObjectsUsingBlock:^(NSString *line, NSUInteger idx, BOOL *stop) {
-        #ifdef DEBUG
-        NSLog(@"[Mute] Processing line: %@", line);
-        #endif
-
-        // Check if the line contains "Built-in Output" or "Saída integrada"
-        if ([line containsString:@"MacBook Pro Speakers"] || [line containsString:@"Saída integrada"] || [line containsString:@"Colunas (MacBook Pro)"]) {
-            // Extract the ID as the digits at the end of the line
-            NSRegularExpression *regex = [NSRegularExpression regularExpressionWithPattern:@"(\\d+)$" options:0 error:nil];
-            NSTextCheckingResult *match = [regex firstMatchInString:line options:0 range:NSMakeRange(0, line.length)];
-            if (match) {
-                NSString *idString = [line substringWithRange:[match rangeAtIndex:1]];
-                targetDevice = (AudioObjectID)[idString intValue];
-                *stop = YES; // Exit loop once the target device is found
-            }
+        AudioObjectPropertyAddress enderecoSaidas = {
+            kAudioDevicePropertyStreams,
+            kAudioDevicePropertyScopeOutput,
+            kAudioObjectPropertyElementMain
+        };
+        UInt32 tamanhoSaidas = 0;
+        if (AudioObjectGetPropertyDataSize(aparelhos[i], &enderecoSaidas, 0, NULL, &tamanhoSaidas) == noErr && tamanhoSaidas > 0) {
+            return aparelhos[i];
         }
-    }];
+    }
+    return 0;
+}
 
+- (BOOL)setMute:(BOOL)mute {
+    AudioObjectID targetDevice = ZPColunasIntegradas();
     if (targetDevice == 0) {
         #ifdef DEBUG
-        NSLog(@"[Mute] Could not find device ID for 'MacBook Pro Speakers'.");
+        NSLog(@"[Mute] Não encontrei as colunas integradas.");
         #endif
         return NO;
     }
