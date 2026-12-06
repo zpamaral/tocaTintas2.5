@@ -272,7 +272,7 @@ Uma linha por ficheiro FLAC verificado pelo AccurateRip, pelo MD5 do áudio (o d
 
 **assinaturas** (19 682)
 
-Uma linha por música e por modelo, com o vector de 512 números (em vírgula flutuante de 16 bits, 1024 octetos), o MD5 do áudio de que foi tirado e a data. O nome do modelo inclui a maneira de tirar os excertos (`larger_clap_music/3x10s`), para que as assinaturas de outro modelo ou de outro método nunca se misturem com estas. Ver [**ESTAÇÃO**](#estacao).
+Uma linha por música e por modelo, com o vector de 512 números (em vírgula flutuante de 16 bits, 1024 octetos), o MD5 do áudio de que foi tirado e a data. O nome do modelo inclui a maneira de tirar os excertos (`larger_clap_music/3x10s@-18LUFS`: três excertos de 10 s, cada um levado a −18 LUFS antes do modelo), para que as assinaturas de outro modelo ou de outro método nunca se misturem com estas. Ver [**ESTAÇÃO**](#estacao).
 
 ### Vistas
 

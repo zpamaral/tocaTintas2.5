@@ -7,6 +7,9 @@
 //
 //    - três excertos de 10 s, aos 25, 50 e 75 % da faixa (um só, no início, se
 //      a faixa tiver 30 s ou menos), mono a 48 kHz, lidos com o ExtAudioFile;
+//    - cada excerto levado a −18 LUFS (BS.1770, medido no próprio excerto),
+//      para que o volume da masterização não conte: o mesmo disco noutra
+//      master dava outro vector;
 //    - o espectrograma mel de cada excerto, igual ao do ClapFeatureExtractor
 //      do transformers (janela de Hann periódica de 1024, salto de 480, margens
 //      reflectidas, banco «slaney» de 64 bandas, potência em dB);
@@ -69,12 +72,14 @@
 // Desde 2026-11-17, o modelo de música do LAION (music_audioset_epoch_15_esc_90.14),
 // convertido por nós: o «laion/larger_clap_music» do Hugging Face tem pesos
 // errados. Antes, «larger_clap_general/…».
-static const char * const kModelo = "larger_clap_music/3x10s";
+// Desde 2026-12-06, «@-18LUFS»: os excertos são normalizados antes do mel
+// (ver ZPNivelar). Antes, ao nível do ficheiro.
+static const char * const kModelo = "larger_clap_music/3x10s@-18LUFS";
 // A assinatura é um processo: primeiro o esboço, com três janelas, que serve
 // logo; depois, sem pressa, a fina, com quinze (modo «refinar»). Medido em 346
 // faixas: com 3 janelas só 6,4 das 10 vizinhas são as que 31 janelas dariam;
 // com 7 são 8,1 e com 15 são 9,1. Acima de 15 já não compensa a leitura.
-static const char * const kModeloFino = "larger_clap_music/15x10s";
+static const char * const kModeloFino = "larger_clap_music/15x10s@-18LUFS";
 static int gJanelas = 3;
 
 enum {
@@ -130,6 +135,55 @@ static UInt32 ZPLerExcerto(ExtAudioFileRef ficheiro, const AudioStreamBasicDescr
         lidas += tramas;
     }
     return lidas;
+}
+
+// A sonoridade de um excerto mono a 48 kHz pela BS.1770: ponderação K, blocos
+// de 400 ms de 100 em 100 ms, porta absoluta a −70 e relativa a −10. Em LUFS,
+// ou -INFINITY se não houver som acima da porta.
+static double ZPSonoridade(const float *x, UInt32 n) {
+    static const double b1[3] = {1.53512485958697, -2.69169618940638, 1.19839281085285}, a1[3] = {1, -1.69065929318241, 0.73248077421585};
+    static const double b2[3] = {1, -2, 1}, a2[3] = {1, -1.99004745483398, 0.99007225036621};
+    enum { kBloco = 19200, kPasso = 4800 };
+    if (n < kBloco) return -INFINITY;
+    double *y = malloc(n * sizeof(double));
+    double x1 = 0, x2 = 0, y1 = 0, y2 = 0, u1 = 0, u2 = 0, w1 = 0, w2 = 0;
+    for (UInt32 i = 0; i < n; ++i) {
+        double v = x[i];
+        double u = b1[0] * v + b1[1] * x1 + b1[2] * x2 - a1[1] * y1 - a1[2] * y2;
+        x2 = x1; x1 = v; y2 = y1; y1 = u;
+        double w = b2[0] * u + b2[1] * u1 + b2[2] * u2 - a2[1] * w1 - a2[2] * w2;
+        u2 = u1; u1 = u; w2 = w1; w1 = w;
+        y[i] = w * w;
+    }
+    int nb = (int)((n - kBloco) / kPasso) + 1;
+    double *z = malloc(nb * sizeof(double));
+    for (int k = 0; k < nb; ++k) { double soma = 0; vDSP_sveD(y + (size_t)k * kPasso, 1, &soma, kBloco); z[k] = soma / kBloco; }
+    free(y);
+    double soma = 0, porta = -70.0;
+    for (int volta = 0; volta < 2; ++volta) {
+        int m = 0;
+        soma = 0;
+        for (int k = 0; k < nb; ++k) if (-0.691 + 10.0 * log10(z[k] + 1e-20) > porta) { soma += z[k]; ++m; }
+        if (!m) { free(z); return -INFINITY; }
+        soma /= m;
+        porta = -0.691 + 10.0 * log10(soma) - 10.0;
+    }
+    free(z);
+    return -0.691 + 10.0 * log10(soma);
+}
+
+// Leva o excerto a −18 LUFS, o alvo do ReplayGain da fonoteca (rsgain zp). Mede-se
+// em mono, onde um som igual nos dois canais fica 3 dB abaixo do estéreo: daí
+// −21. O silêncio (abaixo da porta) não se amplifica, e o ganho não passa de
+// +24 dB. Ensaio de 2026-12-06 nas 20 095 faixas: a mesma gravação em álbuns
+// diferentes passou de 78,6 a 83,5 % de vizinha mais próxima; as listas ficaram
+// iguais (AUC média 0,928). Normalizar pelo ReplayGain dava o mesmo, mas o mapa
+// (excertos das lojas) não o tem.
+static void ZPNivelar(float *mono, UInt32 lidas) {
+    double lufs = ZPSonoridade(mono, lidas);
+    if (!isfinite(lufs)) return;
+    float g = (float)pow(10.0, MIN(-21.0 - lufs, 24.0) / 20.0);
+    vDSP_vsmul(mono, 1, &g, mono, 1, lidas);
 }
 
 // O «repeatpad» do CLAP: um excerto curto repete-se por inteiro as vezes que
@@ -286,6 +340,7 @@ static BOOL ZPVectorDaFaixa(MLModel *modelo, ZPMel *melador, NSString *caminho, 
         double t1 = ZPAgora();
         tempos->ler += t1 - t0;
         if (lidas < kFrequencia) continue;
+        ZPNivelar(mono, lidas);
         ZPRepetirEEncher(mono, lidas);
         ZPMelCalcular(melador, mono, mel);
         double t2 = ZPAgora();
@@ -689,7 +744,7 @@ static BOOL ZPPareceUUID(NSString *s) {
 // 30 s da loja. Entram na estação como «musica:<persistent ID>», que é o que o
 // Música sabe tocar. A semente também pode ser uma delas.
 static NSString *gMapa = nil;
-static const char * const kModeloDoExcerto = "larger_clap_music/excerto-3x10s";
+static const char * const kModeloDoExcerto = "larger_clap_music/excerto-3x10s@-18LUFS";
 
 static sqlite3 *ZPAbrirMapa(void) {
     sqlite3 *mapa = NULL;
