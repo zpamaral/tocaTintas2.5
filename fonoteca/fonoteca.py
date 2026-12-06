@@ -974,8 +974,84 @@ def sem_sufixos(t, rx):
         t = t2
     return t
 
+# --- Nomes de álbum: as regras de tocaTintas/ZPChaveDoAlbum.h -----------------
+# Uma só definição, descrita lá, em dois sítios que têm de dar sempre a mesma
+# chave: aqui e no cabeçalho (o tocaTintas e o vectorizar). Quem mudar uma regra
+# muda as duas e junta o caso a testes/albuns.tsv; testes/testar-albuns.sh
+# compara as duas em todos os nomes da fonoteca e do mapa.
+
+TROCAS_DA_CHAVE = (('œ', 'oe'), ('æ', 'ae'), ('ß', 'ss'), ('ø', 'o'), ('ł', 'l'), ('&', ' '), ('+', ' '))
+PALAVRAS_DE_EDICAO = ('remaster', 'deluxe', 'anniversary', 'aniversario', 'expanded', 'edition', 'edicao', 'reissue', 'bonus')
+
+def chave_comparavel(s):
+    """Regras 2 a 4: NFKD sem marcas, minúsculas, «&»/«+» e as palavras «and»/«e»
+    fora, só letras e algarismos."""
+    t = unicodedata.normalize('NFKD', s or '').lower()
+    t = ''.join(c for c in t if unicodedata.category(c) != 'Mn')
+    for de, para in TROCAS_DA_CHAVE: t = t.replace(de, para)
+    t = ''.join(w for w in t.split() if w not in ('and', 'e'))
+    return ''.join(c for c in t if unicodedata.category(c)[0] in 'LN')
+
+def _sem_grupo_no_fim(n):
+    """Regra 1a: (o nome sem o grupo do fim, o que estava dentro), ou None."""
+    t = n.strip()
+    if not t or t[-1] not in ')]}': return None
+    fundo = 0
+    for i in range(len(t) - 1, -1, -1):
+        if t[i] in ')]}': fundo += 1
+        elif t[i] in '([{': fundo -= 1
+        if fundo == 0: return t[:i].strip(), t[i + 1:-1]
+    return None   # desequilibrado
+
+MARCAS_DE_GRUPO = {'acoustic': 'acustico', 'acustico': 'acustico', 'unplugged': 'acustico',
+                   'remix': 'remix', 'remixes': 'remix', 'remixed': 'remix', 'mixes': 'remix',
+                   'redux': 'redux', 'instrumental': 'instrumental', 'instrumentals': 'instrumental',
+                   'demo': 'demos', 'demos': 'demos', 'sessions': 'sessions', 'variations': 'variations'}
+NUMERAL_ROMANO = re.compile(r'x{0,2}(ix|iv|v?i{0,3})')
+
+def _marca_do_grupo(dentro):
+    """Regra 5: a marca de um grupo que saiu, ou None."""
+    t = unicodedata.normalize('NFKD', dentro).lower()
+    t = ''.join(c for c in t if unicodedata.category(c) != 'Mn')
+    t = ''.join(c if unicodedata.category(c)[0] in 'LN' else ' ' for c in t)
+    palavras = re.sub(' +', ' ', t).strip(' ').split(' ')
+    junto = ''.join(palavras)
+    if any(w in junto for w in PALAVRAS_DE_EDICAO): return None
+    for w in palavras:
+        if w in MARCAS_DE_GRUPO: return MARCAS_DE_GRUPO[w]
+    if len(palavras) == 1 and palavras[0] and NUMERAL_ROMANO.fullmatch(palavras[0]): return palavras[0]
+    return None
+
+def _sem_cauda_de_edicao(n):
+    corte = -1
+    for sep in (' - ', ' – ', ' — ', ': '):
+        r = n.rfind(sep)
+        if r > corte: corte, depois = r, r + len(sep)
+    if corte < 0: return None
+    cauda = chave_comparavel(n[depois:])
+    if cauda in ('ep', 'single') or any(w in cauda for w in PALAVRAS_DE_EDICAO):
+        return n[:corte].strip()
+    return None
+
+def chave_do_album(b):
+    """As cinco regras de ZPChaveDoAlbum.h."""
+    n = (b or '').strip()
+    marcas = set()
+    while True:
+        g = _sem_grupo_no_fim(n)
+        if g is not None:
+            m, dentro = g
+            if not m: break
+            marca = _marca_do_grupo(dentro)
+            if marca: marcas.add(marca)
+        else:
+            m = _sem_cauda_de_edicao(n)
+            if not m: break
+        n = m
+    return chave_comparavel(n) + ''.join('#' + x for x in sorted(marcas))
+
 def album_simples(b):
-    return comparavel(sem_sufixos(b, SUFIXO_LARGO)) if b else None
+    return chave_do_album(b) or None
 
 def artista_principal(a):
     a = re.sub(r'^the ', '', comparavel(a))

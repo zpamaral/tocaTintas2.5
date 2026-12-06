@@ -58,6 +58,7 @@
 #import <AudioToolbox/AudioToolbox.h>
 #import <Accelerate/Accelerate.h>
 #import <mach/mach_time.h>
+#import "../tocaTintas/ZPChaveDoAlbum.h"   // as regras dos nomes de álbum, as mesmas do tocaTintas e do fonoteca.py
 #include <sqlite3.h>
 #include <sys/resource.h>
 #include <sys/stat.h>
@@ -651,6 +652,13 @@ static int ZPModoImportar(NSString *base, NSString *lista, NSString *saida) {
 
 // O título sem o que distingue versões da mesma canção: maiúsculas, acentos, o
 // que vem entre parênteses e o « - Remastered 2009» do fim.
+// O disco para o limite --por-album, pelas regras de ZPChaveDoAlbum.h: a cópia
+// do Música e a do ficheiro são o mesmo disco mesmo que um diga «Faith (2010
+// Remastered)» e o outro «Faith», ou «Firewatcher's» e «Firewatcher’s».
+static NSString *ZPChaveDoDisco(NSString *artista, NSString *album) {
+    return [NSString stringWithFormat:@"%@|%@", ZPChaveComparavel(artista), ZPChaveDoAlbum(album)];
+}
+
 static NSString *ZPChaveDoTitulo(NSString *titulo) {
     NSMutableString *t = [[titulo stringByFoldingWithOptions:NSCaseInsensitiveSearch | NSDiacriticInsensitiveSearch | NSWidthInsensitiveSearch
                                                       locale:nil] mutableCopy];
@@ -1266,7 +1274,7 @@ static int ZPModoEstacao(NSString *base, NSString *semente, NSUInteger quantas, 
             if (chave.length) [titulos addObject:chave];
             artistaDaSemente = ZPChaveDoArtista(f[1], f[2]);
             [artistas addObject:artistaDaSemente];
-            [albuns addObject:[NSString stringWithFormat:@"%@|%@", f[1], f[2]]];
+            [albuns addObject:ZPChaveDoDisco(f[1], f[2])];
             sementeConhecida = YES;
             break;
         }
@@ -1282,7 +1290,7 @@ static int ZPModoEstacao(NSString *base, NSString *semente, NSUInteger quantas, 
             NSString *album = gSementeAlbum ?: @"";
             artistaDaSemente = ZPChaveDoArtista(gSementeArtista, album);
             [artistas addObject:artistaDaSemente];
-            [albuns addObject:[NSString stringWithFormat:@"%@|%@", gSementeArtista, album]];
+            [albuns addObject:ZPChaveDoDisco(gSementeArtista, album)];
         }
     }
     printf("%s\n", caminhoDaSemente.UTF8String);
@@ -1304,7 +1312,7 @@ static int ZPModoEstacao(NSString *base, NSString *semente, NSUInteger quantas, 
         NSString *chave = ZPChaveDoTitulo(f[3]);
         if (chave.length && [titulos containsObject:chave]) continue;          // outra versão da mesma canção
         NSString *artista = ZPChaveDoArtista(f[1], f[2]);
-        NSString *album = [NSString stringWithFormat:@"%@|%@", f[1], f[2]];
+        NSString *album = ZPChaveDoDisco(f[1], f[2]);
         BOOL daSemente = quotaDaSemente && [artista isEqualToString:artistaDaSemente];
         if (daSemente) {
             if (doArtistaDaSemente.count >= quotaDaSemente) continue;
@@ -1913,15 +1921,6 @@ static int ZPModoEsquecer(NSString *caminhoDoMapa, NSString *faixa) {
 // O tocaTintas corre isto depois de cada sincronização com o Música. Para fora
 // vão só nomes de artistas, álbuns e títulos; um pedido de três em três
 // segundos, que é o que a loja aceita.
-
-static NSString *ZPChaveDoAlbum(NSString *album) {
-    NSMutableString *t = [[album ?: @"" stringByFoldingWithOptions:NSCaseInsensitiveSearch | NSDiacriticInsensitiveSearch | NSWidthInsensitiveSearch
-                                                            locale:nil] mutableCopy];
-    [t replaceOccurrencesOfString:@"[\\(\\[].*?[\\)\\]]" withString:@"" options:NSRegularExpressionSearch range:NSMakeRange(0, t.length)];
-    [t replaceOccurrencesOfString:@"\\s+-\\s+(ep|single)\\s*$" withString:@"" options:NSRegularExpressionSearch range:NSMakeRange(0, t.length)];
-    [t replaceOccurrencesOfString:@"[^\\p{L}\\p{N}]+" withString:@"" options:NSRegularExpressionSearch range:NSMakeRange(0, t.length)];
-    return t;
-}
 
 // O melhor resultado da loja para a faixa, e por que critério (do mais certo
 // para o menos): os do «remapear.py», que são os das contagens da fonoteca.

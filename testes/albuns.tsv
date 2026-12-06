@@ -1,0 +1,62 @@
+# Casos das regras dos nomes de álbum (tocaTintas/ZPChaveDoAlbum.h e chave_do_album no fonoteca.py).
+# nome A <TAB> nome B <TAB> igual | diferente <TAB> porquê
+# Linhas começadas por # e vazias não contam. Junta aqui cada caso novo antes de mudar uma regra.
+Faith (2010 Remastered)	Faith	igual	parênteses no fim
+The Stone Roses (20th Anniversary Edition) [Remastered]	The Stone Roses	igual	dois grupos no fim
+The Stone Roses (20th Anniversary Collector's Edition)	The Stone Roses (20th Anniversary Edition) [Remastered]	igual	edições diferentes do mesmo disco
+Hybrid Theory (20th Anniversary Edition)	Hybrid Theory	igual	«Edition» sem «Deluxe»
+Shrek 2 (Original Motion Picture Soundtrack)	Shrek 2	igual	qualquer grupo no fim
+Screamadelica (Live)	Screamadelica	igual	«Live» não é marca (limite conhecido: este é outro disco)
+Kick ((Remastered))	Kick	igual	parênteses duplos
+Led Zeppelin [Disc 2]	Led Zeppelin	igual	parênteses rectos
+Tindersticks (2nd Album) [Deluxe Version]	Tindersticks	igual	dois grupos no fim
+Bloom (Deluxe Edition) - EP	Bloom	igual	grupo e « - EP»
+Sally Cinnamon - EP	Sally Cinnamon	igual	« - EP»
+Weil Weil Weil - EP	Weil Weil Weil	igual	« - EP»
+Creep - Single	Creep	igual	« - Single»
+Grave Dancers Union (2022 Remaster)	Grave Dancers Union - 30th Anniversary Deluxe Edition (2022 Remaster)	igual	cauda de edição depois de travessão
+Born to Die - The Paradise Edition	Born to Die: The Paradise Edition	igual	cauda de edição com « - » e «: »
+Born to Die - The Paradise Edition	Born to Die	igual	cauda de edição
+O Fado Do Público - Fados e Baladas de Coimbra	O Fado do Público — Fados e Baladas de Coimbra	igual	travessões e maiúsculas
+What’s Going On (40th Anniversary Edition) [Super Deluxe Version]	What's Going On	igual	apóstrofos tipográficos
+’hours...’ (Expanded Edition)	‘hours…’	igual	reticências e plicas
+The Firewatcher's Daughter	The Firewatcher’s Daughter	igual	apóstrofos
+Back To Black (Deluxe Edition)	Back to Black	igual	maiúsculas
+Non Stop Erotic Cabaret (Deluxe Edition)	Non-Stop Erotic Cabaret	igual	hífen
+August & Everything After	August And Everything After	igual	«&» = «and»
+Machina II/The Friends & Enemies of Modern Music	Machina II/The Friends and Enemies of Modern Music	igual	«&» = «and»
+Dar & Receber (Restaurado)	Dar e Receber	igual	«&» = «e»
+Black Codes (From The Underground) [2023 Remaster]	Black Codes (From the Underground)	igual	o grupo do fim sai até sobrar o nome
+When Harry Met Sally... (Music from the Motion Picture)	When Harry Met Sally	igual	pontuação
+Seal [1994]	Seal	igual	ano entre parênteses rectos
+Four-Calendar Café (Remastered 2024)	Four-Calendar Cafe	igual	acentos
+Ｆａｉｔｈ	Faith	igual	largura (NFKD)
+Ænima	Aenima	igual	æ → ae
+(The Nine Lives Of) Dr. Mabuse	Dr. Mabuse (His Last Will And Testament)	diferente	o grupo do princípio fica
+Dr. Mabuse (His Last Will And Testament)	Dr. Mabuse	igual	o grupo do fim sai
+(What's the Story) Morning Glory?	Morning Glory	diferente	o grupo do princípio fica
+[Untitled]	Untitled	igual	nome todo entre parênteses: fica, sem a pontuação
+Live at Leeds	Live at Leeds - Live	diferente	«Live» depois de travessão não é edição
+Pt. 1	Pt. 2	diferente	algarismos contam
+Volume 1: Sound Magic	Volume 1	diferente	cauda sem palavra de edição fica
+Led Zeppelin	Led Zeppelin II	diferente	algarismos romanos são letras
+How the West Was Won (Live) [Remastered]	How the West Was Won	igual	a Apple junta «(Live)» a discos ao vivo
+Full Circle: Carnegie Hall 2000 [Live]	Full Circle / Carnegie Hall 2000	igual	«Live» não é marca
+Stop Making Sense (Deluxe Edition) [Live]	Stop Making Sense (Live) [Special New Edition]	igual	vários grupos no fim saem todos
+Asphalt Meadows (Acoustic)	Asphalt Meadows	diferente	acústico
+MTV Unplugged (Acústico)	MTV Unplugged (Acoustic)	igual	acústico em duas línguas
+Succour (Redux)	Succour	diferente	redux
+Takk... (The Tape Variations)	Takk... (20th Anniversary Remaster)	diferente	variations
+Imagine (The Ultimate Mixes)	Imagine (Remastered)	diferente	mixes → remix
+Witching Hour (Remixed & Rare)	Witching Hour (Bonus Version)	diferente	remixed → remix
+What We Must (Including Bonus Spydeberg Sessions)	What We Must	igual	grupo com palavra de edição não dá marca
+Tea For The Tillerman (Super Deluxe Edition) [2020 Remix & Remaster]	Tea for the Tillerman (2020 Remaster)	igual	«Remix & Remaster» é edição
+Lintas Resonan (Feat. Barasuara) [Live] - EP	Lintas Resonan (Live) - Single	igual	grupos e cauda saem
+Crystal Castles (II)	Crystal Castles	diferente	numeral romano
+Crystal Castles (II)	Crystal Castles (III)	diferente	numerais diferentes
+Fifth Album (1965)	Fifth Album	igual	ano não é marca
+Seal [1991]	Seal [1994]	igual	ano não é marca (limite conhecido)
+Demolition (Deluxe Edition)	Demolition	igual	«demo» só como palavra inteira
+The Mix (Remastered)	The Mix	igual	«mix» não é numeral romano
+Unplugged (Deluxe Edition) [Acoustic]	Unplugged (Acoustic) [Special Edition]	igual	a marca não depende da ordem dos grupos
+Unplugged (Acoustic)	Unplugged	diferente	marca acústico

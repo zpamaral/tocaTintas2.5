@@ -27,6 +27,7 @@ SOFTWARE.
 //
 
 #import "ZPCatalogoDaApple.h"
+#import "ZPChaveDoAlbum.h"
 
 // Para comparar nomes: sem maiúsculas, acentos nem pontuação («C’mere» e
 // «C'mere» são o mesmo).
@@ -39,23 +40,6 @@ static NSString *ZPChaveDoNome(NSString *s) {
         if ([alnum characterIsMember:ch]) [k appendFormat:@"%C", ch];
     }
     return k;
-}
-
-// O nome sem os sufixos de edição, até três («Bloom (Deluxe Edition) - EP»).
-static NSString *ZPSemSufixosDeEdicao(NSString *n) {
-    static NSRegularExpression *sufixo;
-    static dispatch_once_t umaVez;
-    dispatch_once(&umaVez, ^{
-        sufixo = [NSRegularExpression regularExpressionWithPattern:
-                  @"\\s*(?:[\\(\\[][^\\(\\)\\[\\]]*[\\)\\]]|-\\s*(?:EP|Single))\\s*$"
-                                                           options:NSRegularExpressionCaseInsensitive error:NULL];
-    });
-    for (NSUInteger i = 0; i < 3; i++) {
-        NSString *m = [sufixo stringByReplacingMatchesInString:n options:0 range:NSMakeRange(0, n.length) withTemplate:@""];
-        if ([m isEqualToString:n]) break;
-        n = m;
-    }
-    return n;
 }
 
 // O artista do Música é muitas vezes uma lista («Sumi Jo, Suyoen Kim & …»):
@@ -129,17 +113,17 @@ static id ZPSeFor(id v, Class c) { return [v isKindOfClass:c] ? v : nil; }
 }
 
 // Dos resultados, os álbuns com esse nome, cada um com os seus pontos: 2 pelo
-// nome igual (1 fora do modo exacto, sem os sufixos de edição), mais 2 se for
+// nome igual (1 fora do modo exacto, com a mesma ZPChaveDoAlbum), mais 2 se for
 // do mesmo artista. Junta-os a `candidatos`, sem repetir o mesmo collectionId.
 + (void)juntar:(NSArray *)resultados album:(NSString *)album primeiro:(NSString *)primeiro
         exacto:(BOOL)exacto loja:(NSString *)loja a:(NSMutableArray<NSDictionary *> *)candidatos {
-    NSString *chave = ZPChaveDoNome(album), *simples = ZPChaveDoNome(ZPSemSufixosDeEdicao(album));
+    NSString *chave = ZPChaveComparavel(album), *simples = ZPChaveDoAlbum(album);
     for (NSDictionary *a in resultados) {
         NSString *nome = ZPSeFor(ZPSeFor(a, [NSDictionary class])[@"collectionName"], [NSString class]);
         if (!nome || !a[@"collectionId"]) continue;
         if ([[candidatos valueForKey:@"collectionId"] containsObject:a[@"collectionId"]]) continue;
-        NSInteger pontos = [ZPChaveDoNome(nome) isEqualToString:chave] ? 2
-                         : !exacto && simples.length && [ZPChaveDoNome(ZPSemSufixosDeEdicao(nome)) isEqualToString:simples] ? 1 : 0;
+        NSInteger pontos = [ZPChaveComparavel(nome) isEqualToString:chave] ? 2
+                         : !exacto && simples.length && [ZPChaveDoAlbum(nome) isEqualToString:simples] ? 1 : 0;
         if (pontos == 0) continue;
         NSString *dele = ZPSeFor(a[@"artistName"], [NSString class]) ?: @"";
         if (primeiro.length && [dele rangeOfString:primeiro options:NSCaseInsensitiveSearch | NSDiacriticInsensitiveSearch].location != NSNotFound) pontos += 2;
@@ -372,7 +356,7 @@ static id ZPSeFor(id v, Class c) { return [v isKindOfClass:c] ? v : nil; }
     NSString *primeiro = ZPPrimeiroArtista(artista);
     if (!primeiro.length || !titulo.length) return nil;
     NSString *chaveArtista = ZPChaveDoNome(primeiro), *chaveTitulo = ZPChaveDoNome(titulo);
-    NSString *chaveAlbum = ZPChaveDoNome(ZPSemSufixosDeEdicao(album ?: @""));
+    NSString *chaveAlbum = ZPChaveDoAlbum(album);
     for (NSDictionary *t in [self resultados:@"search" loja:[self lojaDoMac]
                                       campos:@{ @"term": [NSString stringWithFormat:@"%@ %@", primeiro, titulo],
                                                 @"entity": @"song", @"limit": @"50" }]) {
@@ -381,7 +365,7 @@ static id ZPSeFor(id v, Class c) { return [v isKindOfClass:c] ? v : nil; }
         NSString *disco = ZPSeFor(t[@"collectionName"], [NSString class]);
         if (!dele || !nome || !disco) continue;
         if (![ZPChaveDoNome(dele) isEqualToString:chaveArtista] || ![ZPChaveDoNome(nome) isEqualToString:chaveTitulo]) continue;
-        if (chaveAlbum.length && ![ZPChaveDoNome(ZPSemSufixosDeEdicao(disco)) isEqualToString:chaveAlbum]) continue;
+        if (chaveAlbum.length && ![ZPChaveDoAlbum(disco) isEqualToString:chaveAlbum]) continue;
         if (duracao > 0 && fabs([ZPSeFor(t[@"trackTimeMillis"], [NSNumber class]) doubleValue] / 1000.0 - duracao) >= 1.5) continue;
         NSString *endereco = ZPSeFor(t[@"previewUrl"], [NSString class]);
         if (endereco.length) return endereco;
