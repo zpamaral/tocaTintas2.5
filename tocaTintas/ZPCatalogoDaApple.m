@@ -277,7 +277,7 @@ static id ZPSeFor(id v, Class c) { return [v isKindOfClass:c] ? v : nil; }
         // mais próximas (o Música dá-as ao milésimo); depois a ordem das lojas.
         NSDictionary *primeiraLoja = nil;
         NSUInteger melhor = 0;
-        double maisPerto = INFINITY;
+        double maisPerto = DBL_MAX;   // nada de INFINITY: o alvo compila com -ffast-math
         for (NSString *loja in lojas) {
             NSDictionary *a = [self albumNaLoja:loja primeiro:primeiro album:album marcas:marcas exacto:exacto];
             if (!a) continue;
