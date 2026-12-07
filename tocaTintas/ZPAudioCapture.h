@@ -51,6 +51,12 @@ BOOL ZPMusicCommand(NSString *comando);
 /// já lá não estiver, ou se não responder em seis segundos. Nunca abre o Música.
 BOOL ZPMusicPlayOnce(NSString *pid);
 
+/// A última audição («played date») da faixa da biblioteca com este persistent
+/// ID: o Música escreve-a quando a faixa chega ao fim, não quando se troca a
+/// meio. Ao segundo. nil se nunca se ouviu, se a faixa não for da biblioteca
+/// (as do catálogo não a têm) ou se o Música não responder em três segundos.
+NSDate *ZPMusicPlayedDate(NSString *pid);
+
 /// O que o Música está a tocar: @"estado" («playing», «paused», «stopped») e,
 /// fora de «stopped», @"posicao" e @"duracao" (segundos), @"titulo",
 /// @"artista", @"album", @"faixa" e @"disco" (números), @"ouvida" (o «played

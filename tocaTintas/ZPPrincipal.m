@@ -502,6 +502,7 @@ static WavpackStreamReader memoryReader = {
 // Listas mistas: a linha «musica:» que o Música está a tocar a mando da lista.
 @property (copy, nonatomic) NSString *pidDoMusicaDaLista;
 @property (assign, nonatomic) BOOL musicaDaListaTocou;       // já se viu a tocar
+@property (assign, nonatomic) BOOL musicaDaListaDoCatalogo;  // «URL track»: o Música não lhe marca audições
 @property (strong, nonatomic) NSDate *musicaDaListaPedidaEm;
 @property (assign, nonatomic) double musicaDaListaPosicaoVista;   // até onde o Música disse que a linha chegou
 @property (assign, nonatomic) NSUInteger saltosSeguidos;     // linhas saltadas de seguida
@@ -4774,6 +4775,7 @@ static NSString *ZPLinhaDoURL(NSURL *url) {
     }
     self.saltosSeguidos = 0;
     self.pidDoMusicaDaLista = pid;
+    self.musicaDaListaDoCatalogo = NO;   // o «once» só toca faixas da biblioteca
     self.musicaDaListaTocou = NO;
     self.musicaDaListaPosicaoVista = 0.0;
     self.musicaDaListaPedidaEm = [NSDate date];
@@ -4840,7 +4842,7 @@ static NSString *ZPLinhaDoURL(NSURL *url) {
             [self saltarLinhaDoMusica];
             return YES;
         }
-        acabou = pertoDoFim;
+        acabou = pertoDoFim || [self linhaDoMusicaChegouAoFim:pid];
     } else {
         // Ainda a arrancar: a notícia é da faixa anterior. No fim de uma linha,
         // o Música avança pela fila dele (o resto do álbum, a reprodução
@@ -4854,10 +4856,13 @@ static NSString *ZPLinhaDoURL(NSURL *url) {
         if (!self.musicaDaListaTocou && -self.musicaDaListaPedidaEm.timeIntervalSinceNow < 10.0) return NO;
         // O Música passou a outra faixa. No fim da nossa, é ele a seguir pela
         // biblioteca: pára-se. A meio, foi quem ouve que escolheu outra coisa.
-        acabou = pertoDoFim;
+        acabou = pertoDoFim || [self linhaDoMusicaChegouAoFim:pid];
     }
     self.pidDoMusicaDaLista = nil;
-    if (!acabou) return NO;            // parada ou trocada à mão: a lista larga o Música
+    if (!acabou) {                     // parada ou trocada à mão: a lista larga o Música
+        if (!self.musicaDaListaDoCatalogo) [self confirmarMaisTardeOFimDaLinha:pid pedidaEm:self.musicaDaListaPedidaEm];
+        return NO;
+    }
     // Só se chega aqui se a paragem marcada falhou; fica escrito o que o Música fazia.
     NSLog(@"[Lista mista] Fim da linha visto pelo Música: estado %@, faixa «%@», posição %.2f.", estado, m[@"titulo"] ?: @"", [m[@"posicao"] doubleValue]);
     if (!parado) ZPMusicCommand(@"stop");
@@ -4865,6 +4870,45 @@ static NSString *ZPLinhaDoURL(NSURL *url) {
     if (self.isRepeatModeActive) [self playAudio]; else [self playNextTrack];
     [self arrumarOMusicaDepoisDaLinha];
     return YES;
+}
+
+// Uma faixa da biblioteca chegou mesmo ao fim? O Música marca-lhe a audição
+// («played date») quando o áudio acaba, e não quando se troca a meio. É o que
+// dá a resposta quando a duração anunciada mente: as «matched» tocam o áudio do
+// catálogo, que pode ser mais curto (Strokes, «Trying Your Luck»: 207,5 s
+// anunciados, acabou aos 203; Dylan, «Subterranean Homesick Blues»: 144,8
+// contra 138, 2026-12-07). A troca não chegava aos 4 s do fim e a estação
+// largava o Música. A data vem ao segundo, daí a folga de um. As do catálogo
+// («URL track») não têm audição no Música: para essas fica a duração, que é a
+// do próprio catálogo.
+- (BOOL)linhaDoMusicaChegouAoFim:(NSString *)pid {
+    if (self.musicaDaListaDoCatalogo || !self.musicaDaListaPedidaEm) return NO;
+    NSDate *ouvida = ZPMusicPlayedDate(pid);
+    BOOL chegou = ouvida && [ouvida timeIntervalSinceDate:self.musicaDaListaPedidaEm] > -1.0;
+    if (chegou) NSLog(@"[Lista mista] A faixa %@ chegou ao fim (audição do Música às %@).", pid, ouvida);
+    return chegou;
+}
+
+// A audição pode ser marcada um pouco depois da notícia da troca. Se a lista
+// largou o Música e, um segundo e meio depois, a faixa afinal tem a audição
+// marcada, acabou mesmo: a lista retoma. Só se nada mais aconteceu entretanto
+// (outra linha, a lista mudada, o tocaTintas a tocar, uma gravação).
+- (void)confirmarMaisTardeOFimDaLinha:(NSString *)pid pedidaEm:(NSDate *)pedida {
+    if (!pedida) return;
+    NSArray<NSURL *> *lista = [self currentPlaybackList];
+    NSInteger indice = self.currentTrackIndex;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        if (self.pidDoMusicaDaLista || [self isPlaybackEngaged] || self.isRecording) return;
+        if ([self currentPlaybackList] != lista || self.currentTrackIndex != indice) return;
+        NSDate *ouvida = ZPMusicPlayedDate(pid);
+        if (!ouvida || [ouvida timeIntervalSinceDate:pedida] <= -1.0) return;
+        NSLog(@"[Lista mista] A faixa %@ chegou ao fim (audição do Música às %@, vista mais tarde): a lista retoma.", pid, ouvida);
+        NSDictionary *m = ZPMusicNowPlaying();
+        if (m[@"titulo"] && ![m[@"estado"] isEqualToString:@"stopped"]) ZPMusicCommand(@"stop");
+        self.musicaATocar = NO;
+        if (self.isRepeatModeActive) [self playAudio]; else [self playNextTrack];
+        [self arrumarOMusicaDepoisDaLinha];
+    });
 }
 
 // No fim de uma linha, o Música às vezes já passou para uma faixa da
@@ -5243,6 +5287,7 @@ static NSString *ZPNomeDaEstacao(NSString *artista, NSString *titulo, NSString *
     self.currentTrackIndex = onde == NSNotFound ? -1 : (NSInteger)onde;
     self.currentTrackURL = onde == NSNotFound ? nil : semente;
     self.pidDoMusicaDaLista = pid;
+    self.musicaDaListaDoCatalogo = [m[@"classe"] isEqualToString:@"URL track"];
     self.musicaDaListaTocou = YES;
     self.musicaDaListaPosicaoVista = [m[@"posicao"] doubleValue] + 1.0;   // já estava a tocar: não é um arranque
     self.musicaDaListaPedidaEm = [NSDate date];

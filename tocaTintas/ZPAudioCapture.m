@@ -253,6 +253,19 @@ BOOL ZPMusicPlayOnce(NSString *pid) {
     return ZPDizerAoMusica(comando, 6) != nil;
 }
 
+// O «played date» da faixa da biblioteca com este persistent ID. O Música só o
+// escreve quando o áudio chega mesmo ao fim, e não quando se troca a meio.
+// Vem ao segundo. nil se nunca se ouviu, se a faixa não estiver na biblioteca
+// ou se o Música não responder.
+NSDate *ZPMusicPlayedDate(NSString *pid) {
+    NSCharacterSet *fora = [NSCharacterSet characterSetWithCharactersInString:@"0123456789ABCDEFabcdef"].invertedSet;
+    if (pid.length == 0 || pid.length > 32 || [pid rangeOfCharacterFromSet:fora].location != NSNotFound) return nil;
+    NSString *comando = [NSString stringWithFormat:
+        @"get played date of (first track of library playlist 1 whose persistent ID is \"%@\")", pid.uppercaseString];
+    NSAppleEventDescriptor *resposta = ZPDizerAoMusica(comando, 3);
+    return resposta.descriptorType == typeLongDateTime ? resposta.dateValue : nil;
+}
+
 // Pedido a cada faixa nova e de cinco em cinco segundos: compila-se uma vez e
 // guarda-se. Tudo no thread principal (o NSAppleScript não é para mais nenhum).
 //
