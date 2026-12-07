@@ -1029,6 +1029,67 @@ static NSArray<NSDictionary *> *ZPDiscosNoAccurateRip(NSString *grupo, long disc
     return discos;
 }
 
+// A faixa da edição digital como princípio da do CD, com a pausa do fim
+// reposta a zeros. A Apple encurta as pausas entre faixas: no «Is This It» dos
+// Strokes (2026-12-07) cada faixa do CD tem mais 3 a 5 s de zeros no fim, e só
+// a última, sem pausa depois, coincidia. Com os zeros repostos coincidiram mais
+// oito, todas a começar no princípio da faixa do CD. Os zeros não somam na v1
+// nem na v2, por isso a soma é a do som que há, com os multiplicadores do CD.
+//
+// Procura a janela [a', b') da gravação, com o fim no corte de antes e o
+// princípio a ±kZPPausaAR, e depois com o princípio no corte e o fim a
+// ±kZPPausaAR, cuja v1 esteja em `alvo`. A v1 é linear: Σ (i−a'+1)·x[i] =
+// Σ i·x[i] − (a'−1)·Σ x[i], e as duas somas andam uma tramas de cada vez. A
+// faixa do CD (W tramas) tem de caber o som todo. Devolve a confiança (a maior
+// entre v1 e v2; 0 se nada coincide), a janela e, em `v2`, a confiança da v2.
+static const double kZPPausaAR = 0.05;   // s, para cada lado do corte
+
+static long ZPComPausaReposta(const ZPGravacao *g, const ZPCorreccao *cs, int nc, long long a, long long b, long long W,
+                              BOOL primeira, BOOL ultima, NSDictionary<NSNumber *, NSNumber *> *alvo,
+                              long long *achadoA, long long *achadoB, long *v2) {
+    const long long D = llround(kZPPausaAR * g->taxa);
+    const long long de = primeira ? 5 * kZPSectorAR : 1, ate = ultima ? W - 5 * kZPSectorAR : W;
+    *v2 = 0;
+    if (!alvo.count || b - a <= 2 * D + de || a - D < 0 || b + D > g->n || b - a + 2 * D > ate) return 0;
+    const long long r0 = a - D, n = b + D - r0;
+    uint32_t *x = malloc(sizeof(uint32_t) * (size_t)n);
+    ZPPalavrasAR(g, cs, nc, r0, n, x);
+    long melhor = 0;
+    long long melhorDesvio = LLONG_MAX;
+    uint32_t S0 = 0, S1 = 0;
+    // O princípio a variar (de a+D para a−D), o fim em b.
+    for (long long i = a + D + de - 1; i < b; ++i) { S0 += x[i - r0]; S1 += (uint32_t)i * x[i - r0]; }
+    for (long long aa = a + D; aa >= a - D; --aa) {
+        if (aa < a + D) { long long i = aa + de - 1; S0 += x[i - r0]; S1 += (uint32_t)i * x[i - r0]; }
+        NSNumber *c = alvo[@((uint32_t)(S1 - (uint32_t)(aa - 1) * S0))];
+        long long d = llabs(aa - a);
+        if (c && (c.longValue > melhor || (c.longValue == melhor && d < melhorDesvio))) {
+            melhor = c.longValue; melhorDesvio = d; *achadoA = aa; *achadoB = b;
+        }
+    }
+    // O fim a variar (de b−D para b+D), o princípio em a.
+    S0 = 0; S1 = 0;
+    for (long long i = a + de - 1; i < b - D; ++i) { S0 += x[i - r0]; S1 += (uint32_t)i * x[i - r0]; }
+    for (long long bb = b - D; bb <= b + D; ++bb) {
+        if (bb > b - D) { long long i = bb - 1; S0 += x[i - r0]; S1 += (uint32_t)i * x[i - r0]; }
+        NSNumber *c = alvo[@((uint32_t)(S1 - (uint32_t)(a - 1) * S0))];
+        long long d = llabs(bb - b);
+        if (c && (c.longValue > melhor || (c.longValue == melhor && d < melhorDesvio))) {
+            melhor = c.longValue; melhorDesvio = d; *achadoA = a; *achadoB = bb;
+        }
+    }
+    if (melhor) {
+        uint32_t soma = 0;
+        for (long long i = *achadoA + de - 1; i < *achadoB; ++i) {
+            uint64_t produto = (uint64_t)x[i - r0] * (uint64_t)(i - *achadoA + 1);
+            soma += (uint32_t)produto + (uint32_t)(produto >> 32);
+        }
+        *v2 = [alvo[@(soma)] longValue];
+    }
+    free(x);
+    return MAX(melhor, *v2);
+}
+
 // Acerta as fronteiras das faixas inteiras de um álbum pelo AccurateRip, se
 // houver coincidência. `numeros` e `discos` são, por faixa, o número e o disco
 // do catálogo; `totais`, as faixas desse disco. Devolve a linha do relatório.
@@ -1116,16 +1177,14 @@ static NSString *ZPAlinharPeloAccurateRip(const ZPGravacao *g, const ZPCorreccao
     }
     NSString *melhor = nil;
     for (NSString *c in peso) if (!melhor || peso[c].longValue > peso[melhor].longValue) melhor = c;
-    if (!melhor) {
-        return semResposta && !todosOsTOC.count ? @"AccurateRip: o MusicBrainz ou o AccurateRip não responderam; cortes sem verificação."
-             : !todosOsTOC.count ? @"AccurateRip: sem TOC de CD no MusicBrainz, ou sem o disco na base; cortes sem verificação."
-             : @"AccurateRip: nenhuma faixa coincide com o CD (outro master, ou a gravação não é a do CD); cortes sem verificação.";
+    if (!todosOsTOC.count) {
+        return semResposta ? @"AccurateRip: o MusicBrainz ou o AccurateRip não responderam; cortes sem verificação."
+                           : @"AccurateRip: sem TOC de CD no MusicBrainz, ou sem o disco na base; cortes sem verificação.";
     }
     // As faixas: pelo princípio de disco do álbum; uma que só coincida noutro
     // (uma pausa entre faixas parte a cadeia) fica no seu. As que não coincidem
     // ficam onde o TOC do álbum as põe, encostadas às vizinhas, se isso estiver
     // a menos de ±0,5 s do corte de antes; senão ficam como estavam.
-    NSArray<NSString *> *partes = [melhor componentsSeparatedByString:@":"];
     const NSUInteger nf = faixas.count;
     long long *antesInicio = malloc(sizeof(long long) * nf), *antesFim = malloc(sizeof(long long) * nf), *desvio = malloc(sizeof(long long) * nf);
     BOOL *coincide = calloc(nf, sizeof(BOOL));
@@ -1133,12 +1192,18 @@ static NSString *ZPAlinharPeloAccurateRip(const ZPGravacao *g, const ZPCorreccao
         antesInicio[i] = [faixas[i][@"inicio"] longLongValue];
         antesFim[i] = [faixas[i][@"fim"] longLongValue];
     }
-    NSDictionary *tocDoAlbum = todosOsTOC[(NSUInteger)partes[0].integerValue];
-    const long long discoDoAlbum = partes[1].longLongValue;
-    NSUInteger verificadas = 0, mudas = 0, semVerificar = 0;
+    NSUInteger verificadas = 0, mudas = 0, semVerificar = 0, comPausa = 0;
     long confianca = 0;
     NSMutableArray<NSNumber *> *desvios = [NSMutableArray array];
-    for (NSUInteger i = 0; i < faixas.count; ++i) {
+    if (!melhor) {
+        for (NSDictionary *f in faixas) {
+            if ([f[@"silencio"] boolValue]) ++mudas; else ++semVerificar;
+        }
+    }
+    NSArray<NSString *> *partes = [melhor componentsSeparatedByString:@":"];
+    NSDictionary *tocDoAlbum = melhor ? todosOsTOC[(NSUInteger)partes[0].integerValue] : nil;
+    const long long discoDoAlbum = partes[1].longLongValue;
+    for (NSUInteger i = 0; melhor && i < faixas.count; ++i) {
         NSMutableDictionary *f = faixas[i];
         NSDictionary<NSString *, NSNumber *> *daqui = achados[i];
         NSString *c = daqui[melhor] ? melhor : nil;
@@ -1177,6 +1242,41 @@ static NSString *ZPAlinharPeloAccurateRip(const ZPGravacao *g, const ZPCorreccao
         f[@"inicio"] = @(MAX(inicio, 0LL));
         f[@"fim"] = @(MIN(inicio + W, g->n));
         if (i > 0 && [faixas[i-1][@"fim"] longLongValue] > inicio) faixas[i-1][@"fim"] = @(inicio);   // sem sobreposições
+    }
+    // As que não coincidiram, com a pausa do CD reposta a zeros (ver
+    // ZPComPausaReposta), contra cada TOC do disco, no corte de antes.
+    for (NSUInteger i = 0; i < nf; ++i) {
+        NSMutableDictionary *f = faixas[i];
+        if (coincide[i] || [f[@"silencio"] boolValue]) continue;
+        long k = numeros[i].longValue, melhorConf = 0, melhorV2 = 0;
+        long long ma = 0, mb = 0;
+        for (NSDictionary *t in tocs[discos[i]]) {
+            long total = (long)[t[@"offsets"] count];
+            if (k < 1 || k > total) continue;
+            long long W = 0, aa = 0, bb = 0;
+            posicaoNoTOC(t, k, &W);
+            long v2 = 0;
+            long conf = ZPComPausaReposta(g, cs, nc, antesInicio[i], antesFim[i], W, k == 1, k == total, t[@"somas"][k-1], &aa, &bb, &v2);
+            if (conf > melhorConf) { melhorConf = conf; melhorV2 = v2; ma = aa; mb = bb; }
+        }
+        if (!melhorConf) continue;
+        double ms = (ma - antesInicio[i]) * 1000.0 / g->taxa, msFim = (mb - antesFim[i]) * 1000.0 / g->taxa;
+        f[@"ar"] = @(melhorConf);
+        f[@"inicio"] = @(ma);
+        f[@"fim"] = @(mb);
+        f[@"como"] = [NSString stringWithFormat:@"AccurateRip com a pausa do CD reposta a zeros, confiança %ld%@ (princípio %+.1f ms, fim %+.1f ms do corte de antes)",
+                      melhorConf, melhorV2 ? [NSString stringWithFormat:@", %ld na v2", melhorV2] : @"", ms, msFim];
+        coincide[i] = YES;
+        desvio[i] = ma - antesInicio[i];
+        confianca = MAX(confianca, melhorConf);
+        [desvios addObject:@(ms)];
+        ++verificadas;
+        ++comPausa;
+        --semVerificar;
+    }
+    if (!verificadas) {
+        free(antesInicio); free(antesFim); free(desvio); free(coincide);
+        return @"AccurateRip: nenhuma faixa coincide com o CD, nem com as pausas do CD repostas (outro master, ou a gravação não é a do CD); cortes sem verificação.";
     }
     // A cadeia: entre x e x+1, cortes encostados e ambas com a duração exacta
     // do catálogo (a menos de 2 tramas, o arredondamento da soma).
@@ -1218,13 +1318,24 @@ static NSString *ZPAlinharPeloAccurateRip(const ZPGravacao *g, const ZPCorreccao
         f[@"fim"] = @(antesFim[i] + d);
         ++pelaCadeia;
     }
+    // Faixas que estavam encostadas continuam encostadas: o que ficar entre o
+    // fim de uma e o princípio da seguinte vai para a primeira. O fim de uma
+    // que coincide com a pausa reposta cai em zeros, onde qualquer fim dá a
+    // mesma soma; e as que andaram pela cadeia podem ficar uns décimos de ms
+    // aquém das vizinhas (as durações da Apple são ao milésimo). Sem isto,
+    // essas tramas não iam para ficheiro nenhum.
+    for (NSUInteger i = 0; i + 1 < nf; ++i) {
+        if (antesFim[i] != antesInicio[i+1]) continue;
+        if ([faixas[i][@"fim"] longLongValue] < [faixas[i+1][@"inicio"] longLongValue]) faixas[i][@"fim"] = faixas[i+1][@"inicio"];
+    }
     for (NSUInteger i = 1; i < nf; ++i) {   // sem sobreposições
         if ([faixas[i-1][@"fim"] longLongValue] > [faixas[i][@"inicio"] longLongValue]) faixas[i-1][@"fim"] = faixas[i][@"inicio"];
     }
     free(antesInicio); free(antesFim); free(desvio); free(coincide);
     NSUInteger peloTOC = semVerificar + mudas - pelaCadeia;
-    return [NSString stringWithFormat:@"AccurateRip: %lu de %lu faixas coincidem com o CD%@%@%@ (confiança até %ld, %+.0f ms em mediana do corte de antes).",
+    return [NSString stringWithFormat:@"AccurateRip: %lu de %lu faixas coincidem com o CD%@%@%@%@ (confiança até %ld, %+.0f ms em mediana do corte de antes).",
             (unsigned long)verificadas, (unsigned long)(verificadas + semVerificar),
+            comPausa ? [NSString stringWithFormat:@", %lu delas com a pausa do CD reposta a zeros", (unsigned long)comPausa] : @"",
             pelaCadeia ? [NSString stringWithFormat:@"; %lu %@ com %@ pela cadeia das durações", (unsigned long)pelaCadeia,
                           pelaCadeia == 1 ? @"anda" : @"andam", verificadas == 1 ? @"ela" : @"elas"] : @"",
             peloTOC ? @"; as outras ficam onde o TOC as põe" : @"",
