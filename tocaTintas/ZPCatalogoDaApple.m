@@ -135,22 +135,31 @@ static id ZPSeFor(id v, Class c) { return [v isKindOfClass:c] ? v : nil; }
 }
 
 // Quantas das `marcas` ({titulo, duracao}) estão no álbum: o mesmo nome e, se
-// a marca tiver duração, a menos de 1,5 s.
-+ (NSUInteger)marcas:(NSArray<NSDictionary *> *)marcas noAlbum:(NSDictionary *)album {
+// a marca tiver duração, a menos de 1,5 s. Em `distancia`, a soma das
+// diferenças de duração dessas, em segundos.
++ (NSUInteger)marcas:(NSArray<NSDictionary *> *)marcas noAlbum:(NSDictionary *)album distancia:(double *)distancia {
     NSArray<NSDictionary *> *faixas = [self faixasDoAlbum:album];
     NSUInteger n = 0;
+    double soma = 0.0;
     for (NSDictionary *m in marcas) {
         NSString *chave = ZPChaveDoNome(m[@"titulo"]);
         double d = [m[@"duracao"] doubleValue];
         for (NSDictionary *t in faixas) {
             NSString *nome = ZPSeFor(t[@"trackName"], [NSString class]);
             if (!nome || ![ZPChaveDoNome(nome) isEqualToString:chave]) continue;
-            if (d > 0 && fabs([ZPSeFor(t[@"trackTimeMillis"], [NSNumber class]) doubleValue] / 1000.0 - d) >= 1.5) continue;
+            double diferenca = d > 0 ? fabs([ZPSeFor(t[@"trackTimeMillis"], [NSNumber class]) doubleValue] / 1000.0 - d) : 0.0;
+            if (diferenca >= 1.5) continue;
             ++n;
+            soma += diferenca;
             break;
         }
     }
+    if (distancia) *distancia = soma;
     return n;
+}
+
++ (NSUInteger)marcas:(NSArray<NSDictionary *> *)marcas noAlbum:(NSDictionary *)album {
+    return [self marcas:marcas noAlbum:album distancia:NULL];
 }
 
 // Se todos os álbuns têm as mesmas faixas: o mesmo número, e cada uma no mesmo
@@ -257,9 +266,43 @@ static id ZPSeFor(id v, Class c) { return [v isKindOfClass:c] ? v : nil; }
     id visto = [[self memoria] objectForKey:chave];
     if (visto) return visto == [NSNull null] ? nil : visto;
     NSDictionary *achado = nil;
-    for (NSString *loja in lojas) {
-        achado = [self albumNaLoja:loja primeiro:primeiro album:album marcas:marcas exacto:exacto];
-        if (achado) break;
+    if (lojas.count > 1 && marcas.count > 1) {
+        // Com o alinhamento gravado (o ZPPosGravacao), vêem-se todas as lojas:
+        // a primeira que tenha um álbum com o nome pode ter outra edição. O
+        // «Is This It» dos Strokes (2026-12-07): a loja americana só tem a
+        // americana, com «When It Started»; a gravada era a internacional, com
+        // «New York City Cops», que só está na portuguesa — e as durações das
+        // outras faixas diferem por décimas, por isso os cortes saíram todos
+        // desviados. Ganha a que tiver mais marcas; empatadas, a das durações
+        // mais próximas (o Música dá-as ao milésimo); depois a ordem das lojas.
+        NSDictionary *primeiraLoja = nil;
+        NSUInteger melhor = 0;
+        double maisPerto = INFINITY;
+        for (NSString *loja in lojas) {
+            NSDictionary *a = [self albumNaLoja:loja primeiro:primeiro album:album marcas:marcas exacto:exacto];
+            if (!a) continue;
+            if (!primeiraLoja) primeiraLoja = a;
+            double distancia = 0.0;
+            NSUInteger n = [self marcas:marcas noAlbum:a distancia:&distancia];
+            if (!achado || n > melhor || (n == melhor && distancia < maisPerto - 0.001)) {
+                achado = a;
+                melhor = n;
+                maisPerto = distancia;
+            }
+        }
+        // O género, esse, da primeira loja, se lá houver o álbum (a americana
+        // dá-o em inglês, como os da fonoteca).
+        NSString *genero = ZPSeFor(primeiraLoja[@"primaryGenreName"], [NSString class]);
+        if (achado && achado != primeiraLoja && genero.length) {
+            NSMutableDictionary *m = [achado mutableCopy];
+            m[@"generoDaPrimeiraLoja"] = genero;
+            achado = m;
+        }
+    } else {
+        for (NSString *loja in lojas) {
+            achado = [self albumNaLoja:loja primeiro:primeiro album:album marcas:marcas exacto:exacto];
+            if (achado) break;
+        }
     }
     [[self memoria] setObject:achado ?: [NSNull null] forKey:chave];
     return achado;

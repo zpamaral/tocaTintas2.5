@@ -435,10 +435,11 @@ static NSString *ZPSemSufixoDaApple(NSString *album) {
     return album;
 }
 
-// O álbum no catálogo da Apple (ver ZPCatalogoDaApple), só com o mesmo nome:
-// a loja americana primeiro, que dá os géneros em inglês, como os da fonoteca
-// (a portuguesa deu «Alternativa» no Low); depois a portuguesa, para o que só
-// lá houver. Devolve @{ @"album": …, @"faixas": @[…] } com os campos do iTunes
+// O álbum no catálogo da Apple (ver ZPCatalogoDaApple), só com o mesmo nome,
+// nas lojas americana e portuguesa: a edição que tiver as faixas gravadas, e
+// com as durações mais próximas; empatadas, a americana, que dá os géneros em
+// inglês, como os da fonoteca (a portuguesa deu «Alternativa» no Low). Se a
+// edição só estiver na portuguesa, o género vem do álbum da americana, se o houver. Devolve @{ @"album": …, @"faixas": @[…] } com os campos do iTunes
 // Search API, ou nil.
 //
 // Os nomes, esses, vêm da loja do Mac, a do Música: a americana não é coerente
@@ -487,7 +488,11 @@ static NSDictionary *ZPEdicaoNoMusicBrainz(NSString *artista, NSString *album, N
                    [artista stringByReplacingOccurrencesOfString:@"\"" withString:@""],
                    (unsigned long)duracoesMs.count];
     NSDictionary *r = ZPPedirJSON(ZPEndereco(@"https://musicbrainz.org/ws/2/release/",
-                                             @{ @"query": q, @"fmt": @"json", @"limit": @"10" }), &ok);
+                                             @{ @"query": q, @"fmt": @"json", @"limit": @"100" }), &ok);
+    // 100 e não 10: o «Is This It» dos Strokes tem 22 edições de 11 faixas, e a
+    // digital (a que bate) não vinha nas dez primeiras. A pesquisa já diz o
+    // formato de cada uma, por isso as digitais continuam a ir à frente sem
+    // pedidos a mais.
     if (!ok) *respondeu = NO;
     NSMutableArray<NSDictionary *> *candidatas = [NSMutableArray array];
     for (NSDictionary *e in r[@"releases"]) {
@@ -1811,7 +1816,8 @@ NSString *ZPProcessarGravacaoAgora(NSURL *wav, NSURL *raiz, NSArray<NSURL *> **p
         double sonoridadeDoAlbum = ZPSonoridade(blocosDoAlbum);
         double ganhoDoAlbum = -18.0 - sonoridadeDoAlbum;
 
-        NSString *genero = ZPOuNada(((NSDictionary *)inteiras[0][@"catalogo"])[@"primaryGenreName"]) ?: ZPOuNada(cat[@"primaryGenreName"]);
+        NSString *genero = ZPOuNada(cat[@"generoDaPrimeiraLoja"])
+                        ?: ZPOuNada(((NSDictionary *)inteiras[0][@"catalogo"])[@"primaryGenreName"]) ?: ZPOuNada(cat[@"primaryGenreName"]);
         BOOL erudita = [genero isEqualToString:@"Classical"] || [genero isEqualToString:@"Clássica"];
         if (erudita) {
             genero = @"Erudite";
@@ -2355,7 +2361,7 @@ NSString *ZPProcessarCDAgora(NSURL *pastaDosWAV, NSDictionary *disco, NSDictiona
     }
     NSDictionary *albumDoCatalogo = cat[@"album"];
     NSArray *faixasDoCatalogo = cat[@"faixas"];
-    NSString *genero = ZPOuNada(albumDoCatalogo[@"primaryGenreName"])
+    NSString *genero = ZPOuNada(albumDoCatalogo[@"generoDaPrimeiraLoja"]) ?: ZPOuNada(albumDoCatalogo[@"primaryGenreName"])
                     ?: (faixasDoCatalogo.count ? ZPOuNada(((NSDictionary *)faixasDoCatalogo[0])[@"primaryGenreName"]) : nil);
     BOOL erudita = [genero isEqualToString:@"Classical"] || [genero isEqualToString:@"Clássica"];
     NSString *grupo = ZPOuNada(ZPOuNada(edicao[@"release-group"])[@"id"]);
