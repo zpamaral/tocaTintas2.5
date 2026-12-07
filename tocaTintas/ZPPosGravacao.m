@@ -1034,6 +1034,14 @@ static NSArray<NSDictionary *> *ZPDiscosNoAccurateRip(NSString *grupo, long disc
 // do catálogo; `totais`, as faixas desse disco. Devolve a linha do relatório.
 // Muda «inicio», «fim» e «como» de cada faixa e põe «ar» (confiança, 0 se não
 // coincide). As faixas mudas (só zeros) não se verificam: seguem as vizinhas.
+//
+// Uma faixa que não coincide mas está presa a uma que coincide por uma cadeia
+// de durações exactas (cortes encostados uns aos outros, cada um com a duração
+// do catálogo) anda com ela: o desvio que o AccurateRip mediu na que coincide
+// vale para toda a cadeia. É o caso das edições digitais com outras pausas que
+// as do CD (o «Is This It» dos Strokes, 2026-12-07: só a última faixa tem a
+// mesma duração no CD e coincidiu, +22 ms; as outras ficavam 22 ms ao lado).
+// Manda mais do que o TOC do CD, que só serve se a edição for a do CD.
 static NSString *ZPAlinharPeloAccurateRip(const ZPGravacao *g, const ZPCorreccao *cs, int nc, NSArray<NSMutableDictionary *> *faixas,
                                           NSString *grupo, NSArray<NSNumber *> *numeros, NSArray<NSNumber *> *discos, NSArray<NSNumber *> *totais) {
     const long long M = llround(kZPProcuraAR * g->taxa);
@@ -1118,6 +1126,13 @@ static NSString *ZPAlinharPeloAccurateRip(const ZPGravacao *g, const ZPCorreccao
     // ficam onde o TOC do álbum as põe, encostadas às vizinhas, se isso estiver
     // a menos de ±0,5 s do corte de antes; senão ficam como estavam.
     NSArray<NSString *> *partes = [melhor componentsSeparatedByString:@":"];
+    const NSUInteger nf = faixas.count;
+    long long *antesInicio = malloc(sizeof(long long) * nf), *antesFim = malloc(sizeof(long long) * nf), *desvio = malloc(sizeof(long long) * nf);
+    BOOL *coincide = calloc(nf, sizeof(BOOL));
+    for (NSUInteger i = 0; i < nf; ++i) {
+        antesInicio[i] = [faixas[i][@"inicio"] longLongValue];
+        antesFim[i] = [faixas[i][@"fim"] longLongValue];
+    }
     NSDictionary *tocDoAlbum = todosOsTOC[(NSUInteger)partes[0].integerValue];
     const long long discoDoAlbum = partes[1].longLongValue;
     NSUInteger verificadas = 0, mudas = 0, semVerificar = 0;
@@ -1143,6 +1158,8 @@ static NSString *ZPAlinharPeloAccurateRip(const ZPGravacao *g, const ZPCorreccao
             confianca = MAX(confianca, MAX(daqui[c].longValue, v2));
             [desvios addObject:@((inicio - antes) * 1000.0 / g->taxa)];
             ++verificadas;
+            coincide[i] = YES;
+            desvio[i] = inicio - antes;
             f[@"como"] = porV2 ? [NSString stringWithFormat:@"AccurateRip, confiança %ld só na v2 (%+.0f ms do corte de antes)",
                                   v2, (inicio - antes) * 1000.0 / g->taxa]
                                : [NSString stringWithFormat:@"AccurateRip, confiança %@ na v1%@ (%+.0f ms do corte de antes)", daqui[c],
@@ -1161,9 +1178,56 @@ static NSString *ZPAlinharPeloAccurateRip(const ZPGravacao *g, const ZPCorreccao
         f[@"fim"] = @(MIN(inicio + W, g->n));
         if (i > 0 && [faixas[i-1][@"fim"] longLongValue] > inicio) faixas[i-1][@"fim"] = @(inicio);   // sem sobreposições
     }
-    return [NSString stringWithFormat:@"AccurateRip: %lu de %lu faixas coincidem com o CD%@%@ (confiança até %ld, %+.0f ms em mediana do corte de antes).",
+    // A cadeia: entre x e x+1, cortes encostados e ambas com a duração exacta
+    // do catálogo (a menos de 2 tramas, o arredondamento da soma).
+    BOOL (^elo)(NSUInteger) = ^BOOL (NSUInteger x) {
+        if (x + 1 >= nf || antesFim[x] != antesInicio[x + 1]) return NO;
+        for (NSUInteger y = x; y <= x + 1; ++y) {
+            if (![faixas[y][@"duracaoExacta"] boolValue]) return NO;
+            if (llabs(antesFim[y] - antesInicio[y] - llround([faixas[y][@"duracao"] doubleValue] * g->taxa)) > 2) return NO;
+        }
+        return YES;
+    };
+    NSUInteger pelaCadeia = 0;
+    for (NSUInteger i = 0; i < nf; ++i) {
+        if (coincide[i]) continue;
+        // A que coincide mais perto, para trás ou para a frente, sem elo partido.
+        NSInteger ancora = -1;
+        for (NSUInteger passo = 1; passo < nf && ancora < 0; ++passo) {
+            if (i >= passo && coincide[i - passo]) {
+                BOOL inteira = YES;
+                for (NSUInteger x = i - passo; x < i && inteira; ++x) inteira = elo(x);
+                if (inteira) ancora = (NSInteger)(i - passo);
+            }
+            if (ancora < 0 && i + passo < nf && coincide[i + passo]) {
+                BOOL inteira = YES;
+                for (NSUInteger x = i; x < i + passo && inteira; ++x) inteira = elo(x);
+                if (inteira) ancora = (NSInteger)(i + passo);
+            }
+        }
+        if (ancora < 0) continue;
+        long long d = desvio[ancora], inicio = antesInicio[i] + d;
+        NSMutableDictionary *f = faixas[i];
+        if (inicio < 0 || antesFim[i] + d > g->n) continue;
+        NSString *como = f[@"como"];
+        NSRange ponto = [como rangeOfString:@"; "];
+        f[@"como"] = [NSString stringWithFormat:@"%@; pela cadeia das durações a partir da faixa %@, que coincide (%+.0f ms do corte de antes)",
+                      ponto.location != NSNotFound ? [como substringToIndex:ponto.location] : @"NÃO coincide com o AccurateRip",
+                      numeros[(NSUInteger)ancora], d * 1000.0 / g->taxa];
+        f[@"inicio"] = @(inicio);
+        f[@"fim"] = @(antesFim[i] + d);
+        ++pelaCadeia;
+    }
+    for (NSUInteger i = 1; i < nf; ++i) {   // sem sobreposições
+        if ([faixas[i-1][@"fim"] longLongValue] > [faixas[i][@"inicio"] longLongValue]) faixas[i-1][@"fim"] = faixas[i][@"inicio"];
+    }
+    free(antesInicio); free(antesFim); free(desvio); free(coincide);
+    NSUInteger peloTOC = semVerificar + mudas - pelaCadeia;
+    return [NSString stringWithFormat:@"AccurateRip: %lu de %lu faixas coincidem com o CD%@%@%@ (confiança até %ld, %+.0f ms em mediana do corte de antes).",
             (unsigned long)verificadas, (unsigned long)(verificadas + semVerificar),
-            semVerificar ? @"; as outras ficam onde o TOC as põe" : @"",
+            pelaCadeia ? [NSString stringWithFormat:@"; %lu %@ com %@ pela cadeia das durações", (unsigned long)pelaCadeia,
+                          pelaCadeia == 1 ? @"anda" : @"andam", verificadas == 1 ? @"ela" : @"elas"] : @"",
+            peloTOC ? @"; as outras ficam onde o TOC as põe" : @"",
             mudas ? [NSString stringWithFormat:@"; mais %lu de silêncio digital, sem nada a verificar", (unsigned long)mudas] : @"",
             confianca, ZPMediana(desvios)];
 }
