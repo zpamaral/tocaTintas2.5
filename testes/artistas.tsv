@@ -1,0 +1,19 @@
+# Casos das regras dos artistas (ZPChaveDoArtista em tocaTintas/ZPChaveDoAlbum.h e chave_do_artista no fonoteca.py).
+# nome A <TAB> nome B <TAB> igual | diferente <TAB> porquê
+# Linhas começadas por # e vazias não contam. Junta aqui cada caso novo antes de mudar uma regra.
+Peter Bjorn & John	Peter Bjorn and John	igual	«&» = «and»
+Peter Bjorn And John	Peter Bjorn and John	igual	maiúsculas
+Belle & Sebastian	Belle and Sebastian	igual	«&» = «and»
+Crime + the City Solution	Crime & the City Solution	igual	«+» = «&»
+Brian Eno + David Byrne	Brian Eno & David Byrne	igual	«+» = «&»
+a‐ha	a-ha	igual	hífen tipográfico (U+2010)
+Guns N’ Roses	Guns N' Roses	igual	apóstrofo tipográfico
+Gus Gus	GusGus	igual	espaços
+V/Z	V&Z	igual	só letras e algarismos
+Sérgio Godinho	Sergio Godinho	igual	acentos
+Beethoven; Berliner Philharmoniker, Herbert von Karajan	Beethoven; Wiener Philharmoniker, Carlos Kleiber	igual	erudita: conta o compositor
+Beethoven; Berliner Philharmoniker	Brahms; Berliner Philharmoniker	diferente	erudita: compositores diferentes
+Vários	Various Artists	igual	colectânea sem álbum
+Siouxsie and the Banshees	Siouxsie	diferente	nomes diferentes
+The The	The	diferente	«the» não sai
+坂本龍一	坂本龍一	igual	letras de outras escritas ficam

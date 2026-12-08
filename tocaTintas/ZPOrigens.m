@@ -12,6 +12,7 @@
 //
 
 #import "ZPOrigens.h"
+#import "ZPChaveDoAlbum.h"   // ZPChaveDoArtista
 #include <sqlite3.h>
 
 typedef NS_ENUM(NSInteger, ZPLado) { ZPLadoOrigens = 0, ZPLadoArtistas = 1, ZPLadoArtistasDoMusica = 2, ZPLadoGenerosDoMusica = 3 };
@@ -24,9 +25,9 @@ static NSString *const ZPLeia =
 
 // A chave de um artista, como a do vectorizar (ZPChaveDoArtista): o primeiro,
 // sem maiúsculas nem acentos.
+// A mesma chave que o vectorizar usa para as excepções por artista.
 static NSString *ZPChaveDoArtistaDasOrigens(NSString *a) {
-    NSString *p = [[a ?: @"" componentsSeparatedByString:@";"].firstObject stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
-    return [p stringByFoldingWithOptions:NSCaseInsensitiveSearch | NSDiacriticInsensitiveSearch locale:nil];
+    return ZPChaveDoArtista(a, @"");
 }
 
 @interface ZPOrigens () <NSTableViewDataSource, NSTableViewDelegate, NSWindowDelegate, NSSearchFieldDelegate>

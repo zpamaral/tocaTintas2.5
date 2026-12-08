@@ -723,17 +723,7 @@ static NSString *ZPChaveDoTitulo(NSString *titulo) {
     return t;
 }
 
-// Nas eruditas o artista é «Compositor; Intérpretes»: conta o compositor. Numa
-// colectânea («Vários») o artista não diz nada, e conta o álbum.
-static NSString *ZPChaveDoArtista(NSString *artista, NSString *album) {
-    NSString *a = [[artista componentsSeparatedByString:@";"].firstObject
-                   stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
-    a = [a stringByFoldingWithOptions:NSCaseInsensitiveSearch | NSDiacriticInsensitiveSearch locale:nil];
-    if (a.length == 0 || [@[@"varios", @"various", @"various artists", @"varios artistas"] containsObject:a]) {
-        return [@"álbum:" stringByAppendingString:album.lowercaseString];
-    }
-    return a;
-}
+// A chave do artista (ZPChaveDoArtista) está no ZPChaveDoAlbum.h, com as regras.
 
 static BOOL ZPPareceUUID(NSString *s) {
     return s.length == 36 && [[NSUUID alloc] initWithUUIDString:s] != nil;
@@ -759,6 +749,7 @@ static sqlite3 *ZPAbrirMapa(void) {
 }
 
 static BOOL ZPMapaTemColuna(sqlite3 *db, const char *tabela, const char *coluna);   // definido em «Associar»
+static BOOL ZPMapaExecutar(sqlite3 *db, const char *sql, NSArray *valores);           // definido em «Associar»
 
 static float gAncora = 0.08f;   // --ancora: quanto sobe, na semelhança, uma faixa do artista mais vizinho da semente (0 = só o som)
 static NSMutableArray<NSString *> *gRumos;   // --rumo: faixas que quem ouve puxou para cima; a estação aproxima-se delas
@@ -1177,10 +1168,11 @@ static int ZPModoEstacao(NSString *base, NSString *semente, NSUInteger quantas, 
             origemDe[i] = gArtistasDoMusica[k] ?: origemDoArtista[k] ?: gGenerosDoMusica[generoNoMusica[faixas[i][0]] ?: @""] ?: @"";
         }
         // A semente: primeiro a regra do artista dela, depois a da origem.
-        NSString *artistaDaSemente = nil, *origemDaSemente = nil;
+        NSString *artistaDaSemente = nil, *origemDaSemente = nil, *nomeDaSemente = nil;
         for (NSUInteger i = 0; i < n; ++i) {
             NSArray<NSString *> *f = faixas[i];
             if ((musica && [f[0] isEqualToString:musica]) || [f[4] isEqualToString:caminhoDaSemente] || [f[0] isEqualToString:caminhoDaSemente]) {
+                nomeDaSemente = f[1];
                 artistaDaSemente = ZPChaveDoArtista(f[1], @"");
                 origemDaSemente = origemDe[i];
                 break;
@@ -1192,6 +1184,7 @@ static int ZPModoEstacao(NSString *base, NSString *semente, NSUInteger quantas, 
         // dele no mapa. Sem isto a estação de uma fadista saía sem limite.
         if (!artistaDaSemente && gSementeArtista.length) {
             NSString *k = ZPChaveDoArtista(gSementeArtista.precomposedStringWithCanonicalMapping, @"");
+            nomeDaSemente = gSementeArtista.precomposedStringWithCanonicalMapping;
             artistaDaSemente = k;
             origemDaSemente = gArtistasDoMusica[k] ?: origemDoArtista[k];
             if (!origemDaSemente) {
@@ -1204,13 +1197,14 @@ static int ZPModoEstacao(NSString *base, NSString *semente, NSUInteger quantas, 
             fprintf(stderr, "origens: a semente é um excerto de %s; origem %s\n", gSementeArtista.UTF8String,
                     (origemDaSemente.length ? origemDaSemente : @"desconhecida").UTF8String);
         }
-        // «Sérgio Godinho com Caetano Veloso» é do Sérgio Godinho.
+        // «Sérgio Godinho com Caetano Veloso» é do Sérgio Godinho: o nome corta-se
+        // no primeiro separador, e a chave do que fica tem de ter regra. (A chave
+        // inteira já não tem espaços: o corte faz-se no nome.)
         NSSet<NSString *> *doArtista = artistaDaSemente ? regrasDosArtistas[artistaDaSemente] : nil;
-        for (NSString *k in regrasDosArtistas) {
-            if (doArtista || !artistaDaSemente) break;
-            for (NSString *sep in @[@" com ", @" & ", @" e ", @" and ", @" feat"]) {
-                if ([artistaDaSemente hasPrefix:[k stringByAppendingString:sep]]) { doArtista = regrasDosArtistas[k]; break; }
-            }
+        for (NSString *sep in @[@" com ", @" & ", @" e ", @" and ", @" feat"]) {
+            if (doArtista || !nomeDaSemente.length) break;
+            NSRange r = [nomeDaSemente rangeOfString:sep options:NSCaseInsensitiveSearch];
+            if (r.location != NSNotFound && r.location > 0) doArtista = regrasDosArtistas[ZPChaveDoArtista([nomeDaSemente substringToIndex:r.location], @"")];
         }
         if (doArtista) {
             admitidas = doArtista;
@@ -1306,15 +1300,21 @@ static int ZPModoEstacao(NSString *base, NSString *semente, NSUInteger quantas, 
     float *semelhanca = malloc(n * sizeof(float));
     vDSP_Length *ordem = malloc(n * sizeof(vDSP_Length));
     vDSP_mmul(vectores.bytes, 1, alvo, 1, semelhanca, 1, n, 1, kDimensao);
+    // Com vizinhos, guarda-se também a ordem só pelo som (com as listas, sem a
+    // âncora): é por ela que se escolhem as faixas do artista da semente.
+    float *semelhancaDoSom = vizinhos.count ? malloc(n * sizeof(float)) : NULL;
+    vDSP_Length *ordemDoSom = vizinhos.count ? malloc(n * sizeof(vDSP_Length)) : NULL;
     for (NSUInteger i = 0; i < n; ++i) {
         ordem[i] = i;
-        // Uma faixa de um artista vizinho sobe na ordem, tanto mais quanto mais vizinho.
-        if (vizinhos.count) semelhanca[i] += gAncora * [vizinhos[ZPChaveDoArtista(faixas[i][1], faixas[i][2])] floatValue];
-        // E uma que partilhe uma lista com a semente, tanto mais quanto mais estreita a lista.
+        // Uma que partilhe uma lista com a semente sobe, tanto mais quanto mais estreita a lista.
         if (bonusDasListas) semelhanca[i] += bonusDasListas[i];
+        if (ordemDoSom) { ordemDoSom[i] = i; semelhancaDoSom[i] = semelhanca[i]; }
+        // E uma de um artista vizinho, tanto mais quanto mais vizinho.
+        if (vizinhos.count) semelhanca[i] += gAncora * [vizinhos[ZPChaveDoArtista(faixas[i][1], faixas[i][2])] floatValue];
     }
     free(bonusDasListas);
     vDSP_vsorti(semelhanca, ordem, NULL, n, -1);
+    if (ordemDoSom) vDSP_vsorti(semelhancaDoSom, ordemDoSom, NULL, n, -1);
 
     // A semente vai à cabeça e conta para as regras. Se for da fonoteca, sabe-se
     // quem é; se não, só se evita repeti-la pelo caminho.
@@ -1357,7 +1357,11 @@ static int ZPModoEstacao(NSString *base, NSString *semente, NSUInteger quantas, 
     NSUInteger quotaDaSemente = artistaDaSemente.length ? (NSUInteger)lroundf(quantas * gDaSemente) : 0;
     NSMutableArray<NSString *> *doArtistaDaSemente = [NSMutableArray array];
     NSMutableString *info = [NSMutableString string];
-    NSUInteger escolhidas = 1;
+    __block NSUInteger escolhidas = 1;
+    NSMutableArray<NSNumber *> *indicesDaSemente = [NSMutableArray array];   // as do artista da semente, por índice
+    // Uma passagem pela ordem dada. Com soOutros, as faixas do artista da
+    // semente não entram (já foram escolhidas pelo som).
+    void (^escolher)(const vDSP_Length *, const float *, BOOL) = ^(const vDSP_Length *ordem, const float *semelhanca, BOOL soOutros) {
     for (NSUInteger k = 0; k < n && escolhidas < quantas; ++k) {
         NSArray<NSString *> *f = faixas[ordem[k]];
         if (musica && [f[0] isEqualToString:musica]) continue;
@@ -1370,6 +1374,7 @@ static int ZPModoEstacao(NSString *base, NSString *semente, NSUInteger quantas, 
         NSString *album = ZPChaveDoDisco(f[1], f[2]);
         BOOL daSemente = quotaDaSemente && [artista isEqualToString:artistaDaSemente];
         if (daSemente) {
+            if (soOutros) continue;
             if (doArtistaDaSemente.count >= quotaDaSemente) continue;
             if ([albuns countForObject:album] >= MAX(porAlbum, 3)) continue;
         } else {
@@ -1380,10 +1385,47 @@ static int ZPModoEstacao(NSString *base, NSString *semente, NSUInteger quantas, 
         [artistas addObject:artista];
         [albuns addObject:album];
         [(daSemente ? doArtistaDaSemente : porOrdem) addObject:f[4]];
+        if (daSemente) [indicesDaSemente addObject:@(ordem[k])];
         // A chave é o que a linha tem antes da tabulação: o caminho ou «musica:PID».
         [info appendFormat:@"%@\t%@\t%@\t%@\t%.3f\n", [f[4] componentsSeparatedByString:@"\t"].firstObject, f[1], f[3], f[2], semelhanca[ordem[k]]];
         ++escolhidas;
     }
+    };
+    if (!ordemDoSom || !quotaDaSemente) {
+        escolher(ordem, semelhanca, NO);
+    } else {
+        // Com a âncora, os vizinhos subiam acima das faixas do artista da semente,
+        // e ele perdia lugares que o som lhe dava (medido a 2026-12-08 em 62
+        // sementes com vizinhos: 5,8 faixas dele por estação só pelo som, 4,6 com
+        // a âncora; Bowie 14 → 4, Interpol 13 → 4). Dar-lhe o peso do vizinho mais
+        // forte passava para o outro lado (7,6; Weezer 9 → 16). Por isso: as
+        // faixas dele escolhem-se numa estação feita só pelo som, e o resto
+        // escolhe-se com a âncora, à volta delas. O artista nem perde nem ganha.
+        NSSet<NSString *> *titulos0 = [titulos copy];
+        NSCountedSet<NSString *> *artistas0 = [artistas copy], *albuns0 = [albuns copy];
+        escolher(ordemDoSom, semelhancaDoSom, NO);
+        NSArray<NSNumber *> *escolhidasPeloSom = [indicesDaSemente copy];
+        [titulos setSet:titulos0];
+        [artistas removeAllObjects]; for (NSString *x in artistas0) for (NSUInteger c = [artistas0 countForObject:x]; c; --c) [artistas addObject:x];
+        [albuns removeAllObjects]; for (NSString *x in albuns0) for (NSUInteger c = [albuns0 countForObject:x]; c; --c) [albuns addObject:x];
+        [porOrdem removeAllObjects];
+        [doArtistaDaSemente removeAllObjects];
+        [info setString:@""];
+        escolhidas = 1;
+        for (NSNumber *i in escolhidasPeloSom) {
+            NSArray<NSString *> *f = faixas[i.unsignedIntegerValue];
+            NSString *chave = ZPChaveDoTitulo(f[3]);
+            if (chave.length) [titulos addObject:chave];
+            [artistas addObject:ZPChaveDoArtista(f[1], f[2])];
+            [albuns addObject:ZPChaveDoDisco(f[1], f[2])];
+            [doArtistaDaSemente addObject:f[4]];
+            [info appendFormat:@"%@\t%@\t%@\t%@\t%.3f\n", [f[4] componentsSeparatedByString:@"\t"].firstObject, f[1], f[3], f[2], semelhancaDoSom[i.unsignedIntegerValue]];
+            ++escolhidas;
+        }
+        escolher(ordem, semelhanca, YES);
+    }
+    free(semelhancaDoSom);
+    free(ordemDoSom);
     // Tocadas por ordem de semelhança, as faixas iam-se afastando da semente e
     // nunca mais voltavam: a estação derivava. Por isso saem em ondas: cada
     // onda começa perto da semente e afasta-se, e a seguinte volta ao pé dela.
@@ -1489,6 +1531,51 @@ static BOOL ZPMapaTemColuna(sqlite3 *db, const char *tabela, const char *coluna)
     return tem;
 }
 
+// A chave dos artistas mudou a 2026-12-08: era só sem maiúsculas nem acentos,
+// passou a ser a ZPChaveDoArtista do ZPChaveDoAlbum.h. A tabela artistas guarda
+// a chave de quem já se foi ver ao MusicBrainz e à ListenBrainz: re-escreve-se
+// uma vez (user_version 1), para não se voltar a perguntar por todos. Quando
+// duas chaves antigas dão a mesma («belle & sebastian», «belle and sebastian»),
+// fica a que tem MBID e vizinhos mais recentes.
+static void ZPMigrarChavesDosArtistas(sqlite3 *mapa) {
+    sqlite3_stmt *s = NULL;
+    int versao = 0;
+    if (sqlite3_prepare_v2(mapa, "PRAGMA user_version", -1, &s, NULL) == SQLITE_OK && sqlite3_step(s) == SQLITE_ROW) versao = sqlite3_column_int(s, 0);
+    sqlite3_finalize(s);
+    if (versao >= 1) return;
+    NSMutableArray<NSArray<NSString *> *> *linhas = [NSMutableArray array];
+    if (sqlite3_prepare_v2(mapa, "SELECT chave, COALESCE(nome, ''), COALESCE(mbid, ''), COALESCE(vizinhos_em, '') FROM artistas", -1, &s, NULL) == SQLITE_OK) {
+        while (sqlite3_step(s) == SQLITE_ROW) {
+            NSMutableArray<NSString *> *l = [NSMutableArray array];
+            for (int c = 0; c < 4; ++c) [l addObject:@((const char *)sqlite3_column_text(s, c) ?: "")];
+            [linhas addObject:l];
+        }
+    }
+    sqlite3_finalize(s);
+    // A melhor de cada chave nova: com MBID primeiro, depois os vizinhos mais recentes.
+    NSMutableDictionary<NSString *, NSArray<NSString *> *> *melhor = [NSMutableDictionary dictionary];
+    for (NSArray<NSString *> *l in linhas) {
+        NSString *nova = [l[0] hasPrefix:@"álbum:"] ? l[0] : ZPChaveDoArtista(l[1].length ? l[1] : l[0], @"");
+        NSArray<NSString *> *a = melhor[nova];
+        BOOL ganha = !a || (l[2].length && !a[2].length) || ((l[2].length > 0) == (a[2].length > 0) && [l[3] compare:a[3]] == NSOrderedDescending);
+        if (ganha) melhor[nova] = l;
+    }
+    if (sqlite3_exec(mapa, "BEGIN IMMEDIATE", NULL, NULL, NULL) != SQLITE_OK) return;   // outro a escrever: fica para a próxima
+    sqlite3_exec(mapa, "DELETE FROM artistas", NULL, NULL, NULL);
+    BOOL bem = YES;
+    for (NSString *nova in melhor) {
+        NSArray<NSString *> *l = melhor[nova];
+        bem &= ZPMapaExecutar(mapa, "INSERT INTO artistas (chave, nome, mbid, vizinhos_em) VALUES (?, ?, ?, NULLIF(?, ''))",
+                              @[nova, l[1], l[2], l[3]]);
+    }
+    if (bem) {
+        sqlite3_exec(mapa, "PRAGMA user_version = 1; COMMIT", NULL, NULL, NULL);
+        fprintf(stderr, "mapa: chaves dos artistas refeitas (%lu → %lu)\n", (unsigned long)linhas.count, (unsigned long)melhor.count);
+    } else {
+        sqlite3_exec(mapa, "ROLLBACK", NULL, NULL, NULL);
+    }
+}
+
 static sqlite3 *ZPAbrirMapaParaEscrever(NSString *caminho) {
     sqlite3 *mapa = NULL;
     if (sqlite3_open_v2(caminho.fileSystemRepresentation, &mapa, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE, NULL) != SQLITE_OK) {
@@ -1538,6 +1625,7 @@ static sqlite3 *ZPAbrirMapaParaEscrever(NSString *caminho) {
     }
     // O género que o Música dá à faixa: a origem das que não têm artista em ficheiro.
     if (!ZPMapaTemColuna(mapa, "faixas", "genero")) sqlite3_exec(mapa, "ALTER TABLE faixas ADD COLUMN genero TEXT", NULL, NULL, NULL);
+    ZPMigrarChavesDosArtistas(mapa);
     return mapa;
 }
 

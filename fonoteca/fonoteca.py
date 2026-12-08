@@ -1053,6 +1053,17 @@ def chave_do_album(b):
 def album_simples(b):
     return chave_do_album(b) or None
 
+def chave_do_artista(a, album=''):
+    """As regras A1 a A3 de ZPChaveDoArtista (ZPChaveDoAlbum.h): o que vem antes do
+    primeiro «;», pelas regras 2 a 4; uma colectânea conta pelo álbum."""
+    a = (a or '').split(';')[0].strip()
+    k = chave_comparavel(a)
+    if k in ('', 'varios', 'various', 'variousartists', 'variosartistas'):
+        if a and not k:   # só símbolos: fica como está, sem maiúsculas nem acentos
+            return ''.join(c for c in unicodedata.normalize('NFD', a) if not unicodedata.combining(c)).lower()
+        return 'álbum:' + chave_do_album(album)
+    return k
+
 def artista_principal(a):
     a = re.sub(r'^the ', '', comparavel(a))
     a = re.sub(r'\s*[\(\[]\s*(?:feat\.?|featuring|ft\.?)\s.*$', '', a)

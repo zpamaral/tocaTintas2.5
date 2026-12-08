@@ -2,7 +2,8 @@
 //  ZPChaveDoAlbum.h
 //  tocaTintas
 //
-//  As regras para dizer se dois nomes de álbum são o mesmo disco. Há uma só
+//  As regras para dizer se dois nomes de álbum são o mesmo disco (e, no fim,
+//  se dois artistas são o mesmo: ZPChaveDoArtista). Há uma só
 //  definição, em dois sítios que têm de dar sempre a mesma chave:
 //
 //    - aqui, para o tocaTintas (ZPCatalogoDaApple.m) e o vectorizar;
@@ -144,5 +145,32 @@ static inline NSString *ZPChaveDoAlbum(NSString *album) {
     }
     NSMutableString *k = [ZPChaveComparavel(n) mutableCopy];
     for (NSString *marca in [marcas.allObjects sortedArrayUsingSelector:@selector(compare:)]) [k appendFormat:@"#%@", marca];
+    return k;
+}
+
+// O artista, para dizer se duas faixas são do mesmo (os limites por artista das
+// estações, as excepções das origens, os vizinhos da ListenBrainz):
+//
+//  A1. Nas eruditas o artista é «Compositor; Intérpretes»: conta o que vem antes
+//      do primeiro «;», o compositor.
+//  A2. As regras 2 a 4 (ZPChaveComparavel): «Belle & Sebastian» = «Belle and
+//      Sebastian», «a‐ha» = «a-ha», «Guns N’ Roses» = «Guns N' Roses», «Gus Gus» =
+//      «GusGus», «V/Z» = «V&Z».
+//  A3. Uma colectânea («Vários», «Various Artists»…, ou sem artista) não diz quem
+//      é: conta o álbum, «álbum:» e a chave do álbum.
+//  Um nome só de símbolos, que as regras deixariam vazio, fica como está, em
+//  minúsculas e sem acentos.
+//
+// Os casos estão em testes/artistas.tsv. As procuras na loja e as ligações ao
+// Música (ZPChaveDoNome, comparavel() do fonoteca.py) são de propósito mais
+// largas: só trazem candidatas, que a duração ainda tem de confirmar.
+static inline NSString *ZPChaveDoArtista(NSString *artista, NSString *album) {
+    NSString *a = [[artista ?: @"" componentsSeparatedByString:@";"].firstObject
+                   stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+    NSString *k = ZPChaveComparavel(a);
+    if ([@[@"", @"varios", @"various", @"variousartists", @"variosartistas"] containsObject:k]) {
+        if (a.length && !k.length) return [a stringByFoldingWithOptions:NSCaseInsensitiveSearch | NSDiacriticInsensitiveSearch locale:nil];
+        return [@"álbum:" stringByAppendingString:ZPChaveDoAlbum(album)];
+    }
     return k;
 }
