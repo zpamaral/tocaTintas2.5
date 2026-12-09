@@ -7,7 +7,7 @@
 //      { "_leia": "…",
 //        "origens":  { "Fado": ["Fado", "Fado de Coimbra"], … },
 //        "artistas": { "Sérgio Godinho": ["Portuguesa", "Brasileira", …], … } }
-//  Uma semente com regra só leva faixas das etiquetas marcadas; sem regra, a
+//  Uma semente com regra só recebe faixas das etiquetas marcadas; sem regra, a
 //  estação não tem limite de origem.
 //
 
@@ -602,7 +602,7 @@ static NSString *ZPPrimeiroArtista(NSString *a) {
     NSString *lista = admitidas.count ? [admitidas componentsJoinedByString:@", "] : NSLocalizedString(@"origins_nothing", @"nada");
     self.legenda.stringValue = [NSString stringWithFormat:
         NSLocalizedString(self.lado.selectedSegment == ZPLadoOrigens ? @"origins_hint_origin" : @"origins_hint_artist",
-                          @"Uma estação a partir de «%@» só leva faixas de: %@."), k, lista];
+                          @"Uma estação a partir de «%@» só recebe faixas de: %@."), k, lista];
 }
 
 #pragma mark - Tabelas

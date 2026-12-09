@@ -290,8 +290,8 @@
 "origins_hint_empty_origins" = "Sem regras: as estações não têm limite de origem. Acrescente uma origem com +.";
 "origins_hint_empty_artists" = "Sem excepções. Acrescente um artista com +.";
 "origins_nothing" = "nada";
-"origins_hint_origin" = "Uma estação a partir de uma faixa «%@» só leva faixas de: %@.";
-"origins_hint_artist" = "Uma estação a partir de %@ só leva faixas de: %@.";
+"origins_hint_origin" = "Uma estação de uma faixa «%@» só recebe faixas de: %@.";
+"origins_hint_artist" = "Uma estação de %@ só recebe faixas de: %@.";
 "origins_tab_music_artists" = "Artistas do Música";
 "origins_tab_music_genres" = "Géneros do Música";
 "origins_col_name" = "Artista";
