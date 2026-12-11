@@ -2545,7 +2545,8 @@ static AudioObjectID ZPColunasIntegradas(void) {
         [self.albunsComCapa addObject:album];
         if ([faixa[@"classe"] isEqualToString:@"URL track"]) {
             ZPAudioCapture *captura = self.audioCapture;
-            [ZPCatalogoDaApple capaDe:faixa[@"artista"] album:album titulo:faixa[@"titulo"] concluido:^(NSData *capa) {
+            [ZPCatalogoDaApple capaDe:faixa[@"artista"] album:album titulo:faixa[@"titulo"]
+                               duracao:[faixa[@"duracao"] doubleValue] concluido:^(NSData *capa) {
                 [captura guardarCapa:capa doAlbum:album];
             }];
         } else {
@@ -13429,7 +13430,7 @@ static BOOL ZPEDoCatalogo(NSDictionary *m) {
         } else {
             self.coverArtView.image = [NSImage imageNamed:@"placeholder"];
             [self procurarCapaDoMusicaNoCatalogo:m[@"artista"] album:m[@"album"]
-                                        titulo:m[@"titulo"] faixa:chave];
+                                        titulo:m[@"titulo"] duracao:[m[@"duracao"] doubleValue] faixa:chave];
         }
     }
 
@@ -13528,10 +13529,10 @@ static BOOL ZPEDoCatalogo(NSDictionary *m) {
 }
 
 - (void)procurarCapaDoMusicaNoCatalogo:(NSString *)artista album:(NSString *)album
-                                titulo:(NSString *)titulo faixa:(NSString *)chave {
+                                titulo:(NSString *)titulo duracao:(double)duracao faixa:(NSString *)chave {
     if (album.length == 0) return;
     __weak typeof(self) fraco = self;
-    [ZPCatalogoDaApple capaDe:artista album:album titulo:titulo concluido:^(NSData *dados) {
+    [ZPCatalogoDaApple capaDe:artista album:album titulo:titulo duracao:duracao concluido:^(NSData *dados) {
         NSImage *capa = dados ? [[NSImage alloc] initWithData:dados] : nil;
         __strong typeof(fraco) forte = fraco;
         if (capa.size.width > 0 && forte.aMostrarOMusica && [forte.musicaFaixaMostrada isEqualToString:chave]) {

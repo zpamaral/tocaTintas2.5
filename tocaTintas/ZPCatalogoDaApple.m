@@ -335,11 +335,51 @@ static id ZPSeFor(id v, Class c) { return [v isKindOfClass:c] ? v : nil; }
     return capa.length ? capa : nil;
 }
 
+// A capa pela canção, quando o álbum não se decide. Os dois «Mother Love
+// Bone» de 1992 (2026-12-11), um de 17 faixas e outro de 19, empatam no
+// escolher e, com alinhamentos diferentes, ficavam sem capa: certo para os
+// números das faixas, não para a capa, que entre edições do mesmo disco é
+// quase sempre a mesma, e que é melhor do que a genérica. A pesquisa por álbum
+// da Apple também falha às vezes («mother love bone» dá a Billie Eilish); a
+// por canção não. Vale a do mesmo artista, título e álbum; das várias, a de
+// duração mais próxima e, empatadas, a de collectionId menor, para que as
+// faixas do mesmo álbum dêem sempre a mesma.
++ (nullable NSDictionary *)albumPelaCancao:(NSString *)artista album:(NSString *)album titulo:(NSString *)titulo
+                                   duracao:(double)duracao {
+    NSString *primeiro = ZPPrimeiroArtista(artista);
+    if (!primeiro.length || !titulo.length || !album.length) return nil;
+    NSString *chaveArtista = ZPChaveDoNome(primeiro), *chaveTitulo = ZPChaveDoNome(titulo);
+    NSString *chaveAlbum = ZPChaveDoAlbum(album);
+    NSDictionary *melhor = nil;
+    double maisPerto = DBL_MAX;   // nada de INFINITY: o alvo compila com -ffast-math
+    long long menorId = LLONG_MAX;
+    for (NSDictionary *t in [self resultados:@"search" loja:[self lojaDoMac]
+                                      campos:@{ @"term": [NSString stringWithFormat:@"%@ %@", primeiro, titulo],
+                                                @"entity": @"song", @"limit": @"50" }]) {
+        if (![ZPSeFor(t, [NSDictionary class])[@"kind"] isEqual:@"song"]) continue;
+        NSString *dele = ZPSeFor(t[@"artistName"], [NSString class]), *nome = ZPSeFor(t[@"trackName"], [NSString class]);
+        NSString *disco = ZPSeFor(t[@"collectionName"], [NSString class]);
+        if (!dele || !nome || !disco || !ZPSeFor(t[@"artworkUrl100"], [NSString class])) continue;
+        if (![ZPChaveDoNome(dele) isEqualToString:chaveArtista] || ![ZPChaveDoNome(nome) isEqualToString:chaveTitulo]) continue;
+        if (![ZPChaveDoAlbum(disco) isEqualToString:chaveAlbum]) continue;
+        double diferenca = duracao > 0 ? fabs([ZPSeFor(t[@"trackTimeMillis"], [NSNumber class]) doubleValue] / 1000.0 - duracao) : 0.0;
+        long long id = [ZPSeFor(t[@"collectionId"], [NSNumber class]) longLongValue];
+        if (diferenca < maisPerto - 0.001 || (fabs(diferenca - maisPerto) <= 0.001 && id < menorId)) {
+            melhor = t;
+            maisPerto = diferenca;
+            menorId = id;
+        }
+    }
+    return melhor;
+}
+
 + (void)capaDe:(NSString *)artista album:(NSString *)album titulo:(nullable NSString *)titulo
-     concluido:(void (^)(NSData *_Nullable))concluido {
+       duracao:(double)duracao concluido:(void (^)(NSData *_Nullable))concluido {
     dispatch_async([self fila], ^{
-        NSDictionary *a = [self albumDe:artista chamado:album marcas:titulo.length ? @[ @{ @"titulo": titulo } ] : nil
-                                  lojas:@[ [self lojaDoMac] ] exacto:NO];
+        NSArray *marcas = nil;
+        if (titulo.length) marcas = @[ duracao > 0 ? @{ @"titulo": titulo, @"duracao": @(duracao) } : @{ @"titulo": titulo } ];
+        NSDictionary *a = [self albumDe:artista chamado:album marcas:marcas lojas:@[ [self lojaDoMac] ] exacto:NO];
+        if (!a && titulo.length) a = [self albumPelaCancao:artista album:album titulo:titulo duracao:duracao];
         NSData *capa = a ? [self capaDoAlbum:a lado:600] : nil;
         dispatch_async(dispatch_get_main_queue(), ^{ concluido(capa); });
     });

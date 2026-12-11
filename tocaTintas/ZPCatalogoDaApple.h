@@ -75,10 +75,13 @@ NS_ASSUME_NONNULL_BEGIN
 + (NSString *)lojaDoMac;
 
 // A capa de uma faixa do Música a 600 px, na loja do Mac e sem modo exacto,
-// entregue no thread principal (nil se não houver). Não bloqueia.
+// entregue no thread principal (nil se não houver). Não bloqueia. A duração
+// (0 se não se souber) desempata edições com o mesmo nome; se o álbum mesmo
+// assim não se decidir, a capa vem pela canção.
 + (void)capaDe:(NSString *)artista
          album:(NSString *)album
         titulo:(nullable NSString *)titulo
+       duracao:(double)duracao
      concluido:(void (^)(NSData *_Nullable capa))concluido;
 
 // O número de uma faixa do Música no seu disco e quantas o disco tem, pelo
