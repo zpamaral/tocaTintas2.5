@@ -274,6 +274,9 @@ static WavpackStreamReader memoryReader = {
     get_length,
     can_seek
 };
+// Definida junto da página «a tocar».
+static dispatch_queue_t ZPFilaDaPaginaATocar(void);
+
 @interface ZPPrincipal () <AVAudioPlayerDelegate, UNUserNotificationCenterDelegate, NSMenuItemValidation, NSMenuDelegate, ZPFonteDaFila>
 
 @property (nonatomic, strong) NSTextField *playCountLabel;
@@ -4243,7 +4246,7 @@ static const NSTimeInterval kPlayCountThreshold = 5.0;
         [self refreshPlayCountLabel];
 
         // Update the “Now Playing” webpage with the new tally
-        dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
+        dispatch_async(ZPFilaDaPaginaATocar(), ^{
             [self generateNowPlayingPage];
         });
     }];
@@ -9531,13 +9534,88 @@ static NSString *ZPIconeDaPaginaEmDataURI(void) {
     return uri;
 }
 
+// A capa da página «a tocar», em PNG, com o lado maior a kZPLadoDaCapa pt
+// (ampliada ou reduzida) e as proporções da original: uma capa que não seja
+// quadrada não se deforma. Desenha-se sempre num contexto sRGB de 8 bits com
+// alfa pré-multiplicado, o único formato que o CGBitmapContextCreate aceita
+// para tudo o que pode chegar: CMYK, cinzentos, paleta, 16 bits, vírgula
+// flutuante, HDR, alfa não pré-multiplicado (as do Música, 2026-12-11).
+// Reduz-se por metades até perto do tamanho final, que uma só redução grande
+// com interpolação alta ainda serrilha. Escreve-se para um ficheiro ao lado e
+// troca-se por rename(), para o servidor nunca servir meia imagem. NO se não
+// houver imagem ou se alguma coisa falhar; o ficheiro antigo fica intacto.
+static const size_t kZPLadoDaCapa = 600;
+
+// Uma escrita da página de cada vez e pela ordem dos pedidos: em filas
+// concorrentes, uma escrita mais velha podia acabar depois de uma mais nova
+// e deixar a capa ou o título da faixa anterior.
+static dispatch_queue_t ZPFilaDaPaginaATocar(void) {
+    static dispatch_queue_t fila;
+    static dispatch_once_t umaVez;
+    dispatch_once(&umaVez, ^{
+        fila = dispatch_queue_create("eu.zpsou.tocaTintas.pagina-a-tocar",
+                                     dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL, QOS_CLASS_UTILITY, 0));
+    });
+    return fila;
+}
+
+static CGImageRef ZPRedesenhar(CGImageRef origem, size_t largura, size_t altura, CGColorSpaceRef sRGB) {
+    CGContextRef contexto = CGBitmapContextCreate(NULL, largura, altura, 8, 0, sRGB,
+                                                  (CGBitmapInfo)kCGImageAlphaPremultipliedLast);
+    if (!contexto) return NULL;
+    CGContextSetInterpolationQuality(contexto, kCGInterpolationHigh);
+    CGContextDrawImage(contexto, CGRectMake(0, 0, largura, altura), origem);
+    CGImageRef imagem = CGBitmapContextCreateImage(contexto);
+    CGContextRelease(contexto);
+    return imagem;
+}
+
+static BOOL ZPEscreverCapaDaPagina(CGImageRef origem, NSString *destino) {
+    if (!origem) return NO;
+    size_t largura = CGImageGetWidth(origem), altura = CGImageGetHeight(origem);
+    if (largura == 0 || altura == 0) return NO;
+
+    double escala = (double)kZPLadoDaCapa / (double)MAX(largura, altura);
+    size_t larguraFinal = MAX((size_t)1, (size_t)llround(largura * escala));
+    size_t alturaFinal  = MAX((size_t)1, (size_t)llround(altura * escala));
+
+    CGColorSpaceRef sRGB = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+    CGImageRef actual = CGImageRetain(origem);
+    // Metades enquanto a metade ainda não for menor do que o tamanho final.
+    while (actual && largura / 2 >= larguraFinal && altura / 2 >= alturaFinal) {
+        largura /= 2; altura /= 2;
+        CGImageRef menor = ZPRedesenhar(actual, largura, altura, sRGB);
+        CGImageRelease(actual);
+        actual = menor;
+    }
+    CGImageRef final = actual ? ZPRedesenhar(actual, larguraFinal, alturaFinal, sRGB) : NULL;
+    CGImageRelease(actual);
+    CGColorSpaceRelease(sRGB);
+    if (!final) return NO;
+
+    NSString *provisorio = [destino stringByAppendingString:@".a-escrever"];
+    CGImageDestinationRef saida = CGImageDestinationCreateWithURL(
+        (__bridge CFURLRef)[NSURL fileURLWithPath:provisorio],
+        (__bridge CFStringRef)UTTypePNG.identifier, 1, NULL);
+    BOOL escrita = NO;
+    if (saida) {
+        CGImageDestinationAddImage(saida, final, NULL);
+        escrita = CGImageDestinationFinalize(saida);
+        CFRelease(saida);
+    }
+    CGImageRelease(final);
+    if (escrita && rename(provisorio.fileSystemRepresentation, destino.fileSystemRepresentation) == 0) return YES;
+    unlink(provisorio.fileSystemRepresentation);
+    return NO;
+}
+
 - (void)generateNowPlayingPage {
     // Get the data from the UI elements
     // Declare variables to hold UI data
     __block NSString *artistName = @"";
     __block NSString *albumName = @"";
     __block NSString *songTitle = @"";
-    __block NSImage *coverArtImage = nil;
+    __block CGImageRef capa = NULL;   // retida; larga-se depois de escrita
     __block NSURL *trackURL = nil;
     __block NSNumber *playCount = nil;
     __block NSString *contagemDoMusica = nil;
@@ -9548,7 +9626,9 @@ static NSString *ZPIconeDaPaginaEmDataURI(void) {
         artistName = self.artistLabel.stringValue ?: @"";
         albumName = self.albumLabel.stringValue ?: @"";
         songTitle = [self tituloSemMarca];
-        coverArtImage = self.coverArtView.image;
+        // O CGImage tira-se aqui: o NSImage é da vista e pode mudar entretanto.
+        CGImageRef cg = [self.coverArtView.image CGImageForProposedRect:NULL context:nil hints:nil];
+        capa = cg ? CGImageRetain(cg) : NULL;
         // Com o Música na janela, a contagem é a que ela mostra (a dele, ou a
         // da base para as faixas do catálogo), «tocou 0 vezes» incluído.
         if (self.aMostrarOMusica) {
@@ -9577,118 +9657,22 @@ static NSString *ZPIconeDaPaginaEmDataURI(void) {
             #ifdef DEBUG
             NSLog(@"[HTML] Error creating Sites directory: %@", error);
             #endif
+            CGImageRelease(capa);
             return;
         }
     }
 
-    // Save the resized cover art image as cover.png in ~/Sites/
-    if (coverArtImage) {
-        // Get the CGImage from NSImage
-        CGImageRef cgImage = [coverArtImage CGImageForProposedRect:NULL context:nil hints:nil];
-        if (cgImage) {
-            CGSize targetSize = CGSizeMake(600, 600); // Desired size
-            CGFloat oversampleFactor = 4.0; // Oversampling factor (e.g., 2x)
-            CGSize oversampledSize = CGSizeMake(targetSize.width * oversampleFactor, targetSize.height * oversampleFactor);
-
-            // Create an oversampled bitmap context
-            CGContextRef oversampleContext = CGBitmapContextCreate(NULL,
-                                                                   oversampledSize.width,
-                                                                   oversampledSize.height,
-                                                                   CGImageGetBitsPerComponent(cgImage),
-                                                                   0,
-                                                                   CGImageGetColorSpace(cgImage),
-                                                                   CGImageGetBitmapInfo(cgImage));
-
-            if (oversampleContext) {
-                // Set interpolation quality for oversampling
-                CGContextSetInterpolationQuality(oversampleContext, kCGInterpolationHigh);
-                CGContextSetShouldAntialias(oversampleContext, true);
-
-                // Draw the image into the oversampled context
-                CGContextDrawImage(oversampleContext, CGRectMake(0, 0, oversampledSize.width, oversampledSize.height), cgImage);
-
-                // Create a CGImage from the oversampled context
-                CGImageRef oversampledImage = CGBitmapContextCreateImage(oversampleContext);
-
-                // Now downscale the oversampled image to the target size
-                CGContextRef targetContext = CGBitmapContextCreate(NULL,
-                                                                   targetSize.width,
-                                                                   targetSize.height,
-                                                                   CGImageGetBitsPerComponent(oversampledImage),
-                                                                   0,
-                                                                   CGImageGetColorSpace(oversampledImage),
-                                                                   CGImageGetBitmapInfo(oversampledImage));
-
-                if (targetContext) {
-                    // Set interpolation quality for downscaling
-                    CGContextSetInterpolationQuality(targetContext, kCGInterpolationHigh);
-                    CGContextSetShouldAntialias(targetContext, true);
-
-                    // Draw the oversampled image into the target context
-                    CGContextDrawImage(targetContext, CGRectMake(0, 0, targetSize.width, targetSize.height), oversampledImage);
-
-                    // Create the final downscaled image
-                    CGImageRef finalImage = CGBitmapContextCreateImage(targetContext);
-
-                    // Save the resized image as PNG
-                    NSURL *outputURL = [NSURL fileURLWithPath:coverImagePath];
-
-                    // Use the new UTTypePNG
-                    CFStringRef uti = (__bridge CFStringRef)UTTypePNG.identifier;
-
-                    CGImageDestinationRef destination = CGImageDestinationCreateWithURL(
-                        (__bridge CFURLRef)outputURL,
-                        uti,
-                        1,
-                        NULL);
-
-                    if (destination) {
-                        CGImageDestinationAddImage(destination, finalImage, NULL); // No quality setting needed for PNG
-                        if (!CGImageDestinationFinalize(destination)) {
-                            #ifdef DEBUG
-                            NSLog(@"[HTML] Failed to write image to %@", coverImagePath);
-                            #endif
-                        }
-                        CFRelease(destination);
-                    } else {
-                        #ifdef DEBUG
-                        NSLog(@"[HTML] Failed to create CGImageDestination for %@", coverImagePath);
-                        #endif
-                    }
-
-                    // Clean up
-                    CGImageRelease(finalImage);
-                    CGContextRelease(targetContext);
-                } else {
-                    #ifdef DEBUG
-                    NSLog(@"[HTML] Failed to create target context");
-                    #endif
-                }
-
-                // Clean up
-                CGImageRelease(oversampledImage);
-                CGContextRelease(oversampleContext);
-            } else {
-                #ifdef DEBUG
-                NSLog(@"[HTML] Failed to create oversampled context");
-                #endif
-            }
-        } else {
-            #ifdef DEBUG
-            NSLog(@"[HTML] Failed to get CGImage from NSImage");
-            #endif
-        }
-    } else {
-        // Use a default placeholder image if cover art is not available
-        NSString *placeholderPath = [[NSBundle mainBundle] pathForResource:@"placeholder" ofType:@"png"];
-        if (placeholderPath) {
-            [fileManager copyItemAtPath:placeholderPath toPath:coverImagePath error:nil];
-        } else {
-            #ifdef DEBUG
-            NSLog(@"[HTML] Placeholder image not found in app bundle");
-            #endif
+    // A capa: a que estiver à vista; se não se puder escrever, a de
+    // substituição, para nunca ficar a de outra faixa.
+    if (!ZPEscreverCapaDaPagina(capa, coverImagePath)) {
+        NSImage *substituta = [NSImage imageNamed:@"placeholder"];
+        CGImageRef cgSubstituta = [substituta CGImageForProposedRect:NULL context:nil hints:nil];
+        if (!ZPEscreverCapaDaPagina(cgSubstituta, coverImagePath)) {
+            NSLog(@"[HTML] A capa da página «a tocar» não se escreveu.");
         }
     }
+    CGImageRelease(capa);
+    NSString *versaoDaCapa = [NSString stringWithFormat:@"%.0f", [NSDate date].timeIntervalSince1970 * 1000];
 
     // Generate the HTML content
     NSMutableString *htmlContent = [NSMutableString stringWithString:
@@ -9738,8 +9722,10 @@ static NSString *ZPIconeDaPaginaEmDataURI(void) {
     @"            margin-top: 33vh; /* 33% da altura da janela visível */\n"
     @"        }\n"
     @"        .cover img {\n"
-    @"            width: 150px;\n"
-    @"            height: 150px;\n"
+    @"            max-width: 150px;\n"
+    @"            max-height: 150px;\n"
+    @"            width: auto;\n"
+    @"            height: auto;\n"
     @"            border-radius: 15px;\n"
     @"            cursor: pointer;\n"
     @"        }\n"
@@ -9762,7 +9748,7 @@ static NSString *ZPIconeDaPaginaEmDataURI(void) {
     @"    <!-- Add the cover art image as a link -->\n"
     @"    <div class=\"cover\">\n"
     @"        <a href=\"now_playing.html\">\n"
-    @"            <img src=\"cover.png?timestamp\" alt=\"Cover Art\">\n"
+    @"            <img src=\"cover.png?v=VERSAO_DA_CAPA\" alt=\"Cover Art\">\n"
     @"        </a>\n"
     @"    </div>\n"
     @"\n"
@@ -9791,6 +9777,11 @@ static NSString *ZPIconeDaPaginaEmDataURI(void) {
     @"    </div>\n"
     @"</body>\n"
     @"</html>\n"];
+
+    // O endereço da capa muda a cada escrita, para o navegador não mostrar a
+    // que tinha guardada.
+    [htmlContent replaceOccurrencesOfString:@"VERSAO_DA_CAPA" withString:versaoDaCapa
+                                    options:0 range:NSMakeRange(0, htmlContent.length)];
 
     // Write the HTML content to now_playing.html
     NSError *writeError = nil;
@@ -13554,7 +13545,7 @@ static BOOL ZPEDoCatalogo(NSDictionary *m) {
 // e outra vez quando chegam a capa do catálogo ou a contagem da base, que vêm
 // depois. Sai do que está à vista, como a do tocaTintas.
 - (void)actualizarAPaginaDoMusica {
-    dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+    dispatch_async(ZPFilaDaPaginaATocar(), ^{
         [self generateNowPlayingPage];
     });
 }
