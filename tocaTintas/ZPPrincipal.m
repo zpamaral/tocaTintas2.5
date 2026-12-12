@@ -11467,7 +11467,7 @@ static const NSInteger ZPPastasPorVoltaNoAccurateRip = 5;
                                    " confianca_v1  INTEGER,"
                                    " confianca_v2  INTEGER,"
                                    " verificado_em TEXT NOT NULL,"
-                                   " estado_ctdb   TEXT,"               // coincide, nao-coincide, silencio, sem-disco
+                                   " estado_ctdb   TEXT,"               // coincide, nao-coincide, silencio, sem-disco (e os do AccurateRip sem TOC)
                                    " confianca_ctdb INTEGER)", nil);
             // As colunas do CTDB, numa tabela de antes delas.
             BOOL temCTDB = NO;
@@ -11484,8 +11484,8 @@ static const NSInteger ZPPastasPorVoltaNoAccurateRip = 5;
             if (ZPFonotecaPreparar(db, "SELECT DISTINCT rtrim(f.caminho, replace(f.caminho, '/', '')) AS pasta FROM ficheiros f"
                                        " WHERE f.caminho IS NOT NULL AND f.formato = 'flac' AND NOT EXISTS ("
                                        "  SELECT 1 FROM accuraterip a WHERE a.md5_audio = f.md5_audio"
-                                       // com TOC e sem o CTDB: verificada antes de ele entrar
-                                       "   AND NOT (a.estado_ctdb IS NULL AND a.estado IN ('coincide', 'nao-coincide', 'silencio', 'sem-disco'))"
+                                       // sem o CTDB: verificada antes de ele entrar (e as gravações do Música, «nao-cd» até 2026-12-12)
+                                       "   AND NOT (a.estado_ctdb IS NULL AND a.estado IN ('coincide', 'nao-coincide', 'silencio', 'sem-disco', 'nao-cd'))"
                                        "   AND NOT ('sem-disco' IN (a.estado, a.estado_ctdb) AND a.estado_ctdb IS NOT 'coincide' AND a.estado IS NOT 'coincide'"
                                        "            AND a.verificado_em < strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-60 days'))"
                                        "   AND NOT (a.estado IN ('nao-coincide', 'sem-disco') AND a.estado_ctdb IN ('nao-coincide', 'sem-disco')"

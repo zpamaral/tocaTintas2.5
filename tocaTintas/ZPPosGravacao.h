@@ -77,10 +77,13 @@ void ZPProcessarCD(NSURL *pastaDosWAV, NSDictionary *disco, NSDictionary *edicao
 /// refaz-se pelas durações (ou pelo MusicBrainz), e cada faixa desliza até
 /// ±2939 amostras, pela v1 e, sem ela, pela v2, e pelo CRC do CTDB, como no
 /// ZPProcessarCD; o desvio é o que verificar mais faixas por uma ou pela outra.
+/// As gravações do Música (APPLE_MUSICA) verificam-se pelos TOC dos CD do
+/// grupo de edições do MusicBrainz, cada ficheiro como a faixa da sua posição,
+/// sem desvio (o processamento já as cortou na fronteira do CD), e sem «❗».
 /// Uma entrada por ficheiro: «md5» (o do áudio, como na base), «estado» (o do
 /// AccurateRip: coincide, nao-coincide, silencio, sem-disco, sem-toc, sem-cddb,
 /// nao-cd, fora-do-toc, ilegivel) e, se houver, «estadoCTDB» (coincide,
-/// nao-coincide, silencio, sem-disco), «cddb», «toc», «faixa», «desvio», «v1»,
+/// nao-coincide, silencio, sem-disco, e nao-cd ou sem-toc como o outro), «cddb», «toc», «faixa», «desvio», «v1»,
 /// «v2», «ctdb». Em `resumos`, uma linha por disco (com «❗» à frente quando
 /// umas faixas coincidem, por uma das bases, e outras com nenhuma). Com
 /// `respondeu` a NO, o MusicBrainz, o AccurateRip ou o CTDB não responderam, e
