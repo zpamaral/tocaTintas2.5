@@ -6,6 +6,17 @@
 	<string>tocaTintas.help</string>
 	<key>CFBundleHelpBookName</key>
 	<string>JPSdA.tocaTintas.help</string>
+	<key>NSAppTransportSecurity</key>
+	<dict>
+		<key>NSExceptionDomains</key>
+		<dict>
+			<key>db.cuetools.net</key>
+			<dict>
+				<key>NSExceptionAllowsInsecureHTTPLoads</key>
+				<true/>
+			</dict>
+		</dict>
+	</dict>
 	<key>NSAppleEventsUsageDescription</key>
 	<string>This app asks Music for the sample rate of the track it plays, so that recordings are bit-exact, and pauses and restarts it when the rate has to change.</string>
 	<key>NSAppleScriptEnabled</key>

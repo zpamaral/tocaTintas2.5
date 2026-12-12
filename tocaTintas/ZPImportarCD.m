@@ -704,8 +704,9 @@ static NSTextField *ZPRotulo(CGFloat tamanho, BOOL negrito) {
     if (perda && [resumo hasSuffix:[@", " stringByAppendingString:perda]])
         resumo = [resumo substringToIndex:resumo.length - perda.length - 2];
     self.cabecalho.stringValue = resumo;
+    // A verificação: a linha das duas bases juntas (ver ZPProcessarCDAgora).
     NSString *ar = @"";
-    for (NSString *l in linhas) if ([l hasPrefix:@"AccurateRip:"]) { ar = l; break; }
+    for (NSString *l in linhas) if ([l hasPrefix:@"Verificação:"]) { ar = l; break; }
     if (perda) ar = [NSString stringWithFormat:@"%@\n%@: %@.", ar, NSLocalizedString(@"cd_loss", @"Extracção"), perda];
     // Os WAV só se apagam com todas as faixas escritas e nada perdido.
     NSUInteger falhas = 0;

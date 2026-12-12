@@ -341,4 +341,4 @@
 "cd_col_barcode" = "Штрихкод";
 "cd_col_format" = "Формат";
 "cd_loss" = "Извлечение";
-"accuraterip_partial_title" = "AccurateRip: рип требует проверки";
+"accuraterip_partial_title" = "AccurateRip и CTDB: рип требует проверки";

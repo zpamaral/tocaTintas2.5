@@ -11431,19 +11431,22 @@ static NSString *const kZPConsistenciaEmKey = @"fonotecaConsistenciaEm";
     [[UNUserNotificationCenter currentNotificationCenter] addNotificationRequest:pedido withCompletionHandler:nil];
 }
 
-#pragma mark - Verificação da fonoteca pelo AccurateRip
+#pragma mark - Verificação da fonoteca pelo AccurateRip e pelo CTDB
 
 // Em cada volta do relógio da sincronização (com o Música aberto ou não), até
-// cinco pastas da fonoteca ainda por verificar passam pelo AccurateRip
-// (ZPVerificarNoAccurateRip): uns 3 s cada, só a ler os FLAC. O resultado fica
-// na tabela accuraterip da base, uma linha por ficheiro, pelo MD5 do áudio (o
-// mesmo de ficheiros.md5_audio): a pasta pode mudar de nome sem se perder. Só
-// o tocaTintas escreve nela, e cria-a se não existir. Um disco que o
-// AccurateRip ainda não tem volta a tentar-se ao fim de 60 dias, um que não
-// coincide ao fim de 180; os outros não voltam (um ficheiro mudado tem outro
-// MD5 e entra de novo). Cada volta acrescenta ao accuraterip.log; avisa só
-// quando umas faixas de um disco coincidem e outras não, o que aponta para
-// uma extracção estragada. Sem rede, pára e fica para a volta seguinte.
+// cinco pastas da fonoteca ainda por verificar passam pelo AccurateRip e pelo
+// CTDB (ZPVerificarNoAccurateRip): uns 3 s cada, só a ler os FLAC. O resultado
+// fica na tabela accuraterip da base, uma linha por ficheiro, pelo MD5 do
+// áudio (o mesmo de ficheiros.md5_audio): a pasta pode mudar de nome sem se
+// perder. Só o tocaTintas escreve nela, e cria-a se não existir; as colunas
+// do CTDB (estado_ctdb, confianca_ctdb, desde 2026-12-12) acrescenta-as se
+// faltarem, e as linhas de antes, sem elas, voltam a verificar-se. Um disco
+// que uma das bases ainda não tem volta a tentar-se ao fim de 60 dias, um que
+// não coincide com nenhuma ao fim de 180; os outros não voltam (um ficheiro
+// mudado tem outro MD5 e entra de novo). Cada volta acrescenta ao
+// accuraterip.log; avisa só quando umas faixas de um disco coincidem e outras
+// não coincidem com nenhuma das bases, o que aponta para uma extracção
+// estragada. Sem rede, pára e fica para a volta seguinte.
 static const NSInteger ZPPastasPorVoltaNoAccurateRip = 5;
 
 - (void)verificarNoAccurateRip {
@@ -11463,13 +11466,31 @@ static const NSInteger ZPPastasPorVoltaNoAccurateRip = 5;
                                    " desvio        INTEGER,"            // em amostras, o do disco todo
                                    " confianca_v1  INTEGER,"
                                    " confianca_v2  INTEGER,"
-                                   " verificado_em TEXT NOT NULL)", nil);
+                                   " verificado_em TEXT NOT NULL,"
+                                   " estado_ctdb   TEXT,"               // coincide, nao-coincide, silencio, sem-disco
+                                   " confianca_ctdb INTEGER)", nil);
+            // As colunas do CTDB, numa tabela de antes delas.
+            BOOL temCTDB = NO;
             sqlite3_stmt *st = NULL;
+            if (ZPFonotecaPreparar(db, "SELECT 1 FROM pragma_table_info('accuraterip') WHERE name = 'estado_ctdb'", @[], &st)) {
+                temCTDB = sqlite3_step(st) == SQLITE_ROW;
+            }
+            sqlite3_finalize(st);
+            st = NULL;
+            if (!temCTDB) {
+                ZPFonotecaExecutar(db, "ALTER TABLE accuraterip ADD COLUMN estado_ctdb TEXT", nil);
+                ZPFonotecaExecutar(db, "ALTER TABLE accuraterip ADD COLUMN confianca_ctdb INTEGER", nil);
+            }
             if (ZPFonotecaPreparar(db, "SELECT DISTINCT rtrim(f.caminho, replace(f.caminho, '/', '')) AS pasta FROM ficheiros f"
                                        " WHERE f.caminho IS NOT NULL AND f.formato = 'flac' AND NOT EXISTS ("
                                        "  SELECT 1 FROM accuraterip a WHERE a.md5_audio = f.md5_audio"
-                                       "   AND NOT (a.estado = 'sem-disco' AND a.verificado_em < strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-60 days'))"
-                                       "   AND NOT (a.estado = 'nao-coincide' AND a.verificado_em < strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-180 days')))"
+                                       // com TOC e sem o CTDB: verificada antes de ele entrar
+                                       "   AND NOT (a.estado_ctdb IS NULL AND a.estado IN ('coincide', 'nao-coincide', 'silencio', 'sem-disco'))"
+                                       "   AND NOT ('sem-disco' IN (a.estado, a.estado_ctdb) AND a.estado_ctdb IS NOT 'coincide' AND a.estado IS NOT 'coincide'"
+                                       "            AND a.verificado_em < strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-60 days'))"
+                                       "   AND NOT (a.estado IN ('nao-coincide', 'sem-disco') AND a.estado_ctdb IN ('nao-coincide', 'sem-disco')"
+                                       "            AND 'nao-coincide' IN (a.estado, a.estado_ctdb)"
+                                       "            AND a.verificado_em < strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-180 days')))"
                                        " ORDER BY pasta LIMIT ?1", @[@(ZPPastasPorVoltaNoAccurateRip)], &st)) {
                 while (sqlite3_step(st) == SQLITE_ROW) {
                     const char *t = (const char *)sqlite3_column_text(st, 0);
@@ -11502,10 +11523,11 @@ static const NSInteger ZPPastasPorVoltaNoAccurateRip = 5;
                 id nulo = [NSNull null];
                 for (NSDictionary *r in resultado) {
                     ZPFonotecaExecutar(db, "INSERT OR REPLACE INTO accuraterip (md5_audio, cddb, toc, faixa, estado, desvio,"
-                                           " confianca_v1, confianca_v2, verificado_em)"
-                                           " VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))",
+                                           " confianca_v1, confianca_v2, estado_ctdb, confianca_ctdb, verificado_em)"
+                                           " VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))",
                                        @[r[@"md5"], r[@"cddb"] ?: nulo, r[@"toc"] ?: nulo, r[@"faixa"] ?: nulo, r[@"estado"],
-                                         r[@"desvio"] ?: nulo, r[@"v1"] ?: nulo, r[@"v2"] ?: nulo]);
+                                         r[@"desvio"] ?: nulo, r[@"v1"] ?: nulo, r[@"v2"] ?: nulo,
+                                         r[@"estadoCTDB"] ?: nulo, r[@"ctdb"] ?: nulo]);
                 }
                 // O que a base tem nesta pasta e não veio no resultado (um MD5 que
                 // já não é o do ficheiro, um FLAC que não se abriu) não volta a

@@ -333,4 +333,4 @@
 "cd_col_barcode" = "Barcode";
 "cd_col_format" = "Format";
 "cd_loss" = "Extraction";
-"accuraterip_partial_title" = "AccurateRip: rip needs checking";
+"accuraterip_partial_title" = "AccurateRip and CTDB: rip needs checking";
