@@ -4485,7 +4485,7 @@ static const NSTimeInterval kPlayCountThreshold = 5.0;
 
 #pragma mark - Fonoteca: contagens pelo UUID da música
 
-// A base da fonoteca (CDs/.fonoteca.sqlite) é mantida pelo verificar_md5IV.sh
+// A base da fonoteca (CDs/.fonoteca.sqlite) é mantida pelo verificar_md5V.sh
 // e pelo fonoteca.py: cada música tem um UUID, o mesmo na etiqueta FONOTECA_ID
 // dos ficheiros e na faixa do CD de onde veio (tabelas discos e faixas_cd). Aqui
 // só se acrescenta: audições, e os discos tocados antes de serem ripados.
@@ -4504,7 +4504,7 @@ static const NSTimeInterval kPlayCountThreshold = 5.0;
         sqlite3_close(db);
         return NO;
     }
-    // O verificar_md5IV.sh pode estar a escrever ao mesmo tempo.
+    // O verificar_md5V.sh pode estar a escrever ao mesmo tempo.
     sqlite3_busy_timeout(db, 10000);
     ZPFonotecaExecutar(db, "PRAGMA foreign_keys = ON", nil);
     self.fonoteca = db;
@@ -4568,7 +4568,7 @@ static NSDictionary *ZPExtraDaFaixaParaFonoteca(NSDictionary *disco, NSInteger n
 }
 
 // Uma audição. Se a música ainda não estiver na base (um ficheiro com
-// FONOTECA_ID que o verificar_md5IV.sh ainda não viu), fica uma linha só com o
+// FONOTECA_ID que o verificar_md5V.sh ainda não viu), fica uma linha só com o
 // id, que o fonoteca.py completa quando o vir. caminho é o do ficheiro tocado
 // (nil num CD): liga a audição à cópia que tocou, se a base a conhecer por esse
 // caminho (absoluto e em NFC, como o fonoteca.py o guarda). Se não conhecer —
@@ -10976,7 +10976,7 @@ static void ZPSongsDirectoryEventsCallback(ConstFSEventStreamRef streamRef,
 #pragma mark - Registo na fonoteca
 
 // Um álbum novo, ou uma pasta que mudou de nome, entra na base sem esperar
-// pelo verificar_md5IV.sh: o FSEvents dá os caminhos e o «fonoteca.py registar»
+// pelo verificar_md5V.sh: o FSEvents dá os caminhos e o «fonoteca.py registar»
 // trata do resto (mudanças de sítio pelo MD5 e pelo FONOTECA_ID, ficheiros
 // novos, os que desapareceram, as audições que ficaram sem ficheiro). Não
 // verifica o áudio — isso continua a ser com o verificar. Fica um processo à
@@ -10992,7 +10992,7 @@ static const NSTimeInterval ZPEsperaDoRegisto = 60.0;
 // fonoteca.py e o python que o corre. O script vem nos Resources da app (a
 // fonte está em fonoteca/ no projecto), sempre na versão que o código espera;
 // o /usr/local/bin/fonoteca.py é uma ligação simbólica para ele, para o
-// verificar_md5IV.sh e para o correr à mão. O caminho pode mudar-se com
+// verificar_md5V.sh e para o correr à mão. O caminho pode mudar-se com
 // «defaults write <id da app> fonotecaPy <caminho>», para ensaios.
 static NSString *ZPCaminhoDoFonotecaPy(void) {
     NSString *p = [[NSUserDefaults standardUserDefaults] stringForKey:@"fonotecaPy"];

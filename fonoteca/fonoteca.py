@@ -4,7 +4,7 @@
     fonoteca.py construir              cria CDs/.fonoteca.sqlite a partir da biblioteca
     fonoteca.py etiquetar [PASTA…]     grava FONOTECA_ID nos ficheiros (todos, ou só os das pastas)
     fonoteca.py importar               importa as contagens do tocaTintas
-    fonoteca.py reconciliar PASTA TSV  alimenta a base com uma corrida do verificar_md5IV.sh
+    fonoteca.py reconciliar PASTA TSV  alimenta a base com uma corrida do verificar_md5V.sh
     fonoteca.py registar [PASTA…]      põe na base o que for novo ou tiver mudado de sítio, sem verificar
     fonoteca.py migrar                 prepara uma base antiga para as faixas do Música (cópia antes)
     fonoteca.py sincronizar-musica     liga as faixas do Música às músicas e regista o que ele contou
@@ -158,7 +158,7 @@ def md5_frames_flac(p):
     return h.hexdigest()
 
 def md5_ffmpeg(p):
-    # O mesmo que o verificar_md5IV.sh: os pacotes de áudio, sem descodificar.
+    # O mesmo que o verificar_md5V.sh: os pacotes de áudio, sem descodificar.
     # No APE não serve: o último pacote vai até ao fim do ficheiro e leva as
     # etiquetas APEv2; aí conta o PCM descodificado.
     if formato(p) == 'ape': return md5_pcm(p)
@@ -758,10 +758,10 @@ def ligar_audicoes(c):
     c.db.commit()
     if n: c.est['audições ligadas ao ficheiro'] += n
 
-# --- reconciliar (chamado pelo verificar_md5IV.sh) -----------------------------
+# --- reconciliar (chamado pelo verificar_md5V.sh) -----------------------------
 
 def reconciliar(pasta, tsv):
-    """Alimenta a base com o resultado de uma corrida do verificar_md5IV.sh.
+    """Alimenta a base com o resultado de uma corrida do verificar_md5V.sh.
     Cada linha do tsv: estado<TAB>md5<TAB>caminho, com estado em ok, alterado,
     novo, corrompido, falha. Só os ficheiros dentro de RAIZ contam."""
     db = sqlite3.connect(BASE)
@@ -792,12 +792,12 @@ def reconciliar(pasta, tsv):
 
 EXTENSOES = ('.flac', '.mp3', '.opus', '.ogg', '.wv', '.m4a', '.alac', '.ape', '.aiff', '.wav')   # as do verificar
 
-# ⚠️ CÓPIA DAS REGRAS DO verificar_md5IV.sh (o ciclo «while … read … FICHEIRO»,
+# ⚠️ CÓPIA DAS REGRAS DO verificar_md5V.sh (o ciclo «while … read … FICHEIRO»,
 # ramos FLAC, WavPack, APE e genérico), tal como as extensões acima. Mudar uma
 # regra lá obriga a mudá-la aqui, e vice-versa: se divergirem, o verificar dá
 # «alterado» em ficheiros que o registar acabou de pôr na base, intactos.
 def md5_registo(p):
-    """O MD5 que o verificar_md5IV.sh guardaria, mas sem lhe testar a integridade
+    """O MD5 que o verificar_md5V.sh guardaria, mas sem lhe testar a integridade
     (isso é com o verificar). None se só o verificar o souber fazer."""
     ext = formato(p)
     if ext == 'flac':
@@ -829,7 +829,7 @@ def mudou_desde(p, visto):
 
 def reetiquetar(c, p, fid, mid):
     """Um ficheiro conhecido que mudou: volta a ter o id da sua música, se o
-    perdeu. O áudio novo (o MD5) fica para o verificar_md5IV.sh, que o dá
+    perdeu. O áudio novo (o MD5) fica para o verificar_md5V.sh, que o dá
     como «alterado» e actualiza a base."""
     try:
         f = mutagen.File(p); atual = ler_id(f.tags, formato(p))
@@ -850,7 +850,7 @@ def registar(pastas):
     (novos, ou que mudaram de sítio), marca os que desapareceram e liga as
     audições que ficaram sem ficheiro. Aos que conhece e foram substituídos
     devolve o FONOTECA_ID, se o perderam (ver reetiquetar). Não verifica o
-    áudio: isso fica para o verificar_md5IV.sh."""
+    áudio: isso fica para o verificar_md5V.sh."""
     pastas = [nfc(os.path.abspath(x)) for x in pastas] or [RAIZ]
     for x in pastas:
         if not os.path.isdir(x): sys.exit(f'Não encontro a pasta {x}.')
@@ -876,7 +876,7 @@ def registar(pastas):
         try: md5 = md5_registo(p)
         except Exception as x: c.problemas.append((f'não consegui ler o áudio: {x}', p)); continue
         if not md5:
-            c.problemas.append(('sem MD5 que se leia sem descodificar; fica para o verificar_md5IV.sh', p)); continue
+            c.problemas.append(('sem MD5 que se leia sem descodificar; fica para o verificar_md5V.sh', p)); continue
         acolher(c, md5, p, vistos)
     marcar_em_falta(c, pastas, vistos)
     ligar_audicoes(c)
