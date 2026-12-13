@@ -78,7 +78,7 @@ static NSString *ZPDiscID(NSArray<NSNumber *> *offsets, NSArray<NSNumber *> *num
 
 #pragma mark - O MusicBrainz
 
-static NSData *ZPPedirAoMusicBrainz(NSURL *url, NSInteger *codigoDevolvido) {
+static NSData *ZPPedirAoMusicBrainzUmaVez(NSURL *url, NSInteger *codigoDevolvido, double *esperaPedida) {
     // Um pedido por segundo, no máximo, como o MusicBrainz pede.
     static NSDate *ultimo = nil;
     @synchronized ([ZPImportarCD class]) {
@@ -96,14 +96,46 @@ static NSData *ZPPedirAoMusicBrainz(NSURL *url, NSInteger *codigoDevolvido) {
     __block NSData *corpo = nil;
     __block NSInteger codigo = 0;
     dispatch_semaphore_t feito = dispatch_semaphore_create(0);
+    __block double pedida = 0.0;
     [[[NSURLSession sharedSession] dataTaskWithRequest:pedido completionHandler:^(NSData *d, NSURLResponse *r, NSError *e) {
-        codigo = [r isKindOfClass:[NSHTTPURLResponse class]] ? ((NSHTTPURLResponse *)r).statusCode : 0;
+        if ([r isKindOfClass:[NSHTTPURLResponse class]]) {
+            NSHTTPURLResponse *h = (NSHTTPURLResponse *)r;
+            codigo = h.statusCode;
+            pedida = [[h valueForHTTPHeaderField:@"Retry-After"] doubleValue];   // em segundos; uma data dá 0
+        }
         if (!e && codigo == 200) corpo = d;
         dispatch_semaphore_signal(feito);
     }] resume];
     dispatch_semaphore_wait(feito, dispatch_time(DISPATCH_TIME_NOW, (int64_t)(30 * NSEC_PER_SEC)));
-    if (codigoDevolvido) *codigoDevolvido = codigo;
+    *codigoDevolvido = codigo;
+    *esperaPedida = MIN(MAX(pedida, 0.0), 60.0);
     return corpo;
+}
+
+// O MusicBrainz responde muitas vezes 503 quando está carregado: em
+// 2026-12-13, metade dos pedidos, com «Retry-After: 1» e
+// «x-ratelimit-who: search-shed» ou «global» (o servidor a descartar carga,
+// não um limite nosso). Insiste-se durante até 4 minutos, com esperas curtas a
+// crescer devagar e nunca menores do que o Retry-After, nos erros passageiros:
+// sem resposta, 429, 500, 502, 503 e 504. Corre sempre em segundo plano, ao
+// mesmo tempo que a extracção, que demora mais. A mesma regra do ZPPedir do
+// ZPPosGravacao.m. Em `codigoDevolvido`, o último código (404: não conhece).
+static NSData *ZPPedirAoMusicBrainz(NSURL *url, NSInteger *codigoDevolvido) {
+    static const double esperas[] = { 1.0, 2.0, 3.0, 5.0, 8.0, 13.0, 20.0 };
+    const int nEsperas = (int)(sizeof esperas / sizeof esperas[0]);
+    NSDate *inicio = [NSDate date];
+    NSInteger codigo = 0;
+    for (int tentativa = 0; ; ++tentativa) {
+        double pedida = 0.0;
+        NSData *corpo = ZPPedirAoMusicBrainzUmaVez(url, &codigo, &pedida);
+        BOOL passageiro = codigo == 0 || codigo == 429 || codigo == 500 || codigo == 502 || codigo == 503 || codigo == 504;
+        double espera = MAX(esperas[MIN(tentativa, nEsperas - 1)], pedida);
+        if (corpo || !passageiro || -inicio.timeIntervalSinceNow + espera > 240.0) {
+            if (codigoDevolvido) *codigoDevolvido = codigo;
+            return corpo;
+        }
+        [NSThread sleepForTimeInterval:espera];
+    }
 }
 
 static id ZPJSON(NSData *d) {
@@ -504,8 +536,7 @@ static NSTextField *ZPRotulo(CGFloat tamanho, BOOL negrito) {
     NSURL *url = [NSURL URLWithString:[NSString stringWithFormat:
                   @"https://musicbrainz.org/ws/2/discid/%@?inc=artist-credits+labels+release-groups&cdstubs=no&fmt=json", discid]];
     NSInteger codigo = 0;
-    NSData *d = ZPPedirAoMusicBrainz(url, &codigo);
-    if (!d && codigo != 404) d = ZPPedirAoMusicBrainz(url, &codigo);   // outra vez: o 503 de servidor ocupado é comum
+    NSData *d = ZPPedirAoMusicBrainz(url, &codigo);   // insiste sozinho se o servidor estiver ocupado
     if (codigo == 404) return @[];   // não conhece o disco
     NSDictionary *r = ZPJSON(d);
     if (!d) return nil;
@@ -669,21 +700,17 @@ static NSTextField *ZPRotulo(CGFloat tamanho, BOOL negrito) {
     __weak typeof(self) fraco = self;
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
         // A edição inteira: as gravações, os ISRC, as editoras e o grupo.
-        // O MusicBrainz responde muitas vezes 503 quando está ocupado: até
-        // seis tentativas, com esperas de 2, 4, 8, 16 e 30 s. Sem resposta,
-        // o relatório diz qual era a edição, para se pôr os nomes à mão.
+        // O ZPPedirAoMusicBrainz insiste até 4 minutos se o servidor estiver
+        // ocupado. Sem resposta, o relatório diz qual era a edição, para se
+        // pôr os nomes à mão.
         NSDictionary *edicao = nil;
         if (escolhida[@"id"]) {
             NSURL *url = [NSURL URLWithString:[NSString stringWithFormat:
                           @"https://musicbrainz.org/ws/2/release/%@?inc=recordings+isrcs+labels+release-groups+artist-credits+discids&fmt=json",
                           escolhida[@"id"]]];
-            const double esperas[] = { 0, 2, 4, 8, 16, 30 };
             NSInteger codigo = 0;
-            for (int t = 0; t < 6 && !edicao && codigo != 404; ++t) {
-                if (esperas[t] > 0) [NSThread sleepForTimeInterval:esperas[t]];
-                id r = ZPJSON(ZPPedirAoMusicBrainz(url, &codigo));
-                if ([r isKindOfClass:[NSDictionary class]]) edicao = r;
-            }
+            id r = ZPJSON(ZPPedirAoMusicBrainz(url, &codigo));
+            if ([r isKindOfClass:[NSDictionary class]]) edicao = r;
             if (!edicao) disco[@"edicaoSemResposta"] = [NSString stringWithFormat:@"%@ (%@ — %@)", escolhida[@"id"],
                                                          ZPCredito(escolhida[@"artist-credit"]), ZPValor(escolhida[@"title"]) ?: @""];
         }

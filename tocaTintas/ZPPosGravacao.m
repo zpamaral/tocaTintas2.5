@@ -356,30 +356,42 @@ static int ZPProcurarRampas(const ZPGravacao *g, NSArray<NSArray<NSNumber *> *> 
 #pragma mark - Rede: catálogo da Apple e MusicBrainz
 
 // Um GET síncrono. O MusicBrainz responde 503 («server is currently busy»)
-// quando está carregado — visto em 2026-10-30, numa em cada duas corridas do
-// Low, e às vezes durante mais de 12 s —, e então tenta-se mais cinco vezes,
-// com esperas de 2, 4, 8, 16 e 30 s: corre em segundo plano, pode esperar. Em
-// `respondeu`, se chegou alguma resposta definitiva (200 ou 404).
-static NSData *ZPPedirUmaVez(NSURL *url, NSInteger *codigo);
+// quando está carregado. Em 2026-12-13 foi metade dos pedidos, com
+// «x-ratelimit-who: search-shed» ou «global» e «Retry-After: 1»: é o
+// servidor a descartar carga, não um limite nosso. Seis tentativas em 60 s
+// não chegavam (o «Vs.» dos Pearl Jam ficou sem MusicBrainz). Agora insiste
+// durante até 4 minutos, com esperas curtas a crescer devagar (nunca menos do
+// que o Retry-After), nos erros passageiros: sem resposta, 429, 500, 502, 503
+// e 504. Corre em segundo plano, pode esperar. Em `respondeu`, se chegou
+// alguma resposta definitiva (200 ou 404).
+static NSData *ZPPedirUmaVez(NSURL *url, NSInteger *codigo, double *esperaPedida);
+
+static BOOL ZPErroPassageiro(NSInteger codigo) {
+    return codigo == 0 || codigo == 429 || codigo == 500 || codigo == 502 || codigo == 503 || codigo == 504;
+}
 
 static NSData *ZPPedir(NSURL *url, BOOL *respondeu) {
     if (respondeu) *respondeu = NO;
     if (!url) return nil;
-    static const double esperas[] = { 0.0, 2.0, 4.0, 8.0, 16.0, 30.0 };
-    for (int tentativa = 0; tentativa < 6; ++tentativa) {
-        if (esperas[tentativa] > 0.0) [NSThread sleepForTimeInterval:esperas[tentativa]];
+    static const double esperas[] = { 1.0, 2.0, 3.0, 5.0, 8.0, 13.0, 20.0 };
+    const int nEsperas = (int)(sizeof esperas / sizeof esperas[0]);
+    NSDate *inicio = [NSDate date];
+    for (int tentativa = 0; ; ++tentativa) {
         NSInteger codigo = 0;
-        NSData *corpo = ZPPedirUmaVez(url, &codigo);
+        double pedida = 0.0;
+        NSData *corpo = ZPPedirUmaVez(url, &codigo, &pedida);
         if (codigo == 200 || codigo == 404) {
             if (respondeu) *respondeu = YES;
             return corpo;
         }
-        if (codigo != 503 && codigo != 0) return nil;   // outro erro: não vale a pena insistir
+        if (!ZPErroPassageiro(codigo)) return nil;   // outro erro: não vale a pena insistir
+        double espera = MAX(esperas[MIN(tentativa, nEsperas - 1)], pedida);
+        if (-inicio.timeIntervalSinceNow + espera > 240.0) return nil;
+        [NSThread sleepForTimeInterval:espera];
     }
-    return nil;
 }
 
-static NSData *ZPPedirUmaVez(NSURL *url, NSInteger *codigoDevolvido) {
+static NSData *ZPPedirUmaVez(NSURL *url, NSInteger *codigoDevolvido, double *esperaPedida) {
     NSMutableURLRequest *pedido = [NSMutableURLRequest requestWithURL:url
                                                           cachePolicy:NSURLRequestUseProtocolCachePolicy
                                                       timeoutInterval:15.0];
@@ -388,15 +400,21 @@ static NSData *ZPPedirUmaVez(NSURL *url, NSInteger *codigoDevolvido) {
   forHTTPHeaderField:@"User-Agent"];
     __block NSData *corpo = nil;
     __block NSInteger codigo = 0;
+    __block double pedida = 0.0;
     dispatch_semaphore_t feito = dispatch_semaphore_create(0);
     [[[NSURLSession sharedSession] dataTaskWithRequest:pedido
                                      completionHandler:^(NSData *d, NSURLResponse *r, NSError *e) {
-        codigo = [r isKindOfClass:[NSHTTPURLResponse class]] ? ((NSHTTPURLResponse *)r).statusCode : 0;
+        if ([r isKindOfClass:[NSHTTPURLResponse class]]) {
+            NSHTTPURLResponse *h = (NSHTTPURLResponse *)r;
+            codigo = h.statusCode;
+            pedida = [[h valueForHTTPHeaderField:@"Retry-After"] doubleValue];   // em segundos; uma data dá 0
+        }
         if (!e && codigo == 200) corpo = d;
         dispatch_semaphore_signal(feito);
     }] resume];
     dispatch_semaphore_wait(feito, dispatch_time(DISPATCH_TIME_NOW, (int64_t)(20 * NSEC_PER_SEC)));
     *codigoDevolvido = codigo;
+    *esperaPedida = MIN(MAX(pedida, 0.0), 60.0);
     return corpo;
 }
 
