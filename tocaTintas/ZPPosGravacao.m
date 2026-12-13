@@ -693,6 +693,21 @@ static double ZPSonoridade(NSData *blocos) {
     return c ? -0.691 + 10.0 * log10(soma / c) : kZPSemSonoridade;
 }
 
+// O ganho do ReplayGain como o do «rsgain easy -p zp»: alvo de −18 LUFS e
+// protecção contra a saturação no modo «p» do rsgain (o de omissão do easy).
+// Um ganho positivo não deixa o pico verdadeiro passar de 0 dBFS, mas também
+// não desce abaixo de 0 dB. Os ganhos negativos ficam como estão. Sem esta
+// limitação, a erudita saía com até 3,7 dB a mais do que o rsgain dá
+// (Satie, Ciccolini, faixa 19).
+static double ZPGanhoDoReplayGain(double sonoridade, double pico) {
+    double ganho = -18.0 - sonoridade;
+    if (ganho > 0.0 && pico > 0.0) {
+        double maximo = -20.0 * log10(pico);
+        if (ganho > maximo) ganho = MAX(maximo, 0.0);
+    }
+    return ganho;
+}
+
 #pragma mark - FLAC
 
 // O formato de uma imagem pelos primeiros bytes: @"jpg", @"png", @"gif",
@@ -2296,7 +2311,7 @@ NSString *ZPProcessarGravacaoAgora(NSURL *wav, NSURL *raiz, NSArray<NSURL *> **p
         NSString *bits = !em24 ? @"16 bits" : em24 == inteiras.count ? @"24 bits"
                        : [NSString stringWithFormat:@"16 bits (24 em %lu %@)", (unsigned long)em24, em24 == 1 ? @"faixa" : @"faixas"];
         double sonoridadeDoAlbum = ZPSonoridade(blocosDoAlbum);
-        double ganhoDoAlbum = -18.0 - sonoridadeDoAlbum;
+        double ganhoDoAlbum = ZPGanhoDoReplayGain(sonoridadeDoAlbum, picoDoAlbum);
 
         NSString *genero = ZPOuNada(cat[@"generoDaPrimeiraLoja"])
                         ?: ZPOuNada(((NSDictionary *)inteiras[0][@"catalogo"])[@"primaryGenreName"]) ?: ZPOuNada(cat[@"primaryGenreName"]);
@@ -2382,7 +2397,7 @@ NSString *ZPProcessarGravacaoAgora(NSURL *wav, NSURL *raiz, NSArray<NSURL *> **p
                 for (NSDictionary *c in a[@"faixasDoCatalogo"]) if ([c[@"discNumber"] longValue] == disco) ++total;
             }
             double sonoridade = ZPSonoridade(f[@"blocos"]);
-            double ganho = -18.0 - sonoridade;
+            double ganho = ZPGanhoDoReplayGain(sonoridade, [f[@"pico"] doubleValue]);
 
             NSMutableArray<NSArray<NSString *> *> *et = [NSMutableArray array];
             void (^por)(NSString *, id) = ^(NSString *k, id v) {
@@ -2925,7 +2940,7 @@ NSString *ZPProcessarCDAgora(NSURL *pastaDosWAV, NSDictionary *disco, NSDictiona
 
     // 6. As etiquetas e os FLAC, de 16 bits como o disco.
     double sonoridadeDoAlbum = ZPSonoridade(blocosDoAlbum);
-    double ganhoDoAlbum = -18.0 - sonoridadeDoAlbum;
+    double ganhoDoAlbum = ZPGanhoDoReplayGain(sonoridadeDoAlbum, picoDoAlbum);
     NSMutableArray<NSString *> *linhas = [NSMutableArray array];
     NSUInteger escritas = 0;
     for (NSUInteger k = 0; k < nf; ++k) {
@@ -2939,7 +2954,7 @@ NSString *ZPProcessarCDAgora(NSURL *pastaDosWAV, NSDictionary *disco, NSDictiona
         NSString *titulo = ZPOuNada(mt[@"title"]) ?: ZPOuNada(mt[@"recording"][@"title"]) ?: [NSString stringWithFormat:@"Faixa %02ld", numero];
         long numeroNoDisco = [ZPOuNada(mt[@"position"]) longValue] ?: numero;
         double sonoridade = ZPSonoridade(f[@"blocos"]);
-        double ganho = -18.0 - sonoridade;
+        double ganho = ZPGanhoDoReplayGain(sonoridade, [f[@"pico"] doubleValue]);
         NSMutableArray<NSArray<NSString *> *> *et = [NSMutableArray array];
         void (^por)(NSString *, id) = ^(NSString *chave, id v) {
             NSString *s = [ZPOuNada(v) description];
