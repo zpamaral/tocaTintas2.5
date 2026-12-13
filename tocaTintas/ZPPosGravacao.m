@@ -3099,7 +3099,10 @@ NSString *ZPProcessarCDAgora(NSURL *pastaDosWAV, NSDictionary *disco, NSDictiona
                     disco[@"perda"] ? [NSString stringWithFormat:@", %@", disco[@"perda"]] : @""]];
     [rel addObject:@""];
     [rel addObject:[NSString stringWithFormat:@"CD: CDDB %@, MusicBrainz %@.", cddb, discid ?: @"(sem identificador)"]];
-    [rel addObject:comNomes
+    [rel addObject:comNomes && edicao[@"_doMusica"]
+        ? [NSString stringWithFormat:@"Edição: nenhuma no MusicBrainz%@; nomes do Música (Gracenote), em maiúsculas de título: rever à mão.",
+           disco[@"edicaoSemResposta"] ? [NSString stringWithFormat:@" (escolhida %@, mas não a deu)", disco[@"edicaoSemResposta"]] : @""]
+        : comNomes
         ? [NSString stringWithFormat:@"Edição: %@%@%@%@%@, disco %ld de %ld.", edicao[@"id"],
            ZPOuNada(edicao[@"country"]) ? [@", " stringByAppendingString:edicao[@"country"]] : @"",
            ZPOuNada(edicao[@"date"]) ? [@", " stringByAppendingString:edicao[@"date"]] : @"",

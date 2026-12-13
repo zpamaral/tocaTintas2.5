@@ -155,6 +155,75 @@ static NSString *ZPCredito(NSArray *credito) {
 
 #pragma mark -
 
+#pragma mark - Os nomes do Música
+
+// Quando o MusicBrainz não conhece o disco (ou não respondeu): os nomes que o
+// Música pediu ao Gracenote ao ver o CD, com a forma de uma edição do
+// MusicBrainz (título, crédito, data, um suporte com as faixas) e «_doMusica».
+// Só se o Música já estiver a correr (não se abre por isto) e se o CD dele
+// tiver as mesmas faixas, com as durações a bater o TOC (±2 s). Os títulos vêm
+// como o Gracenote os escreve, em maiúsculas de título: revêem-se à mão.
+static NSDictionary *ZPEdicaoDoMusica(NSDictionary *disco) {
+    if (![NSRunningApplication runningApplicationsWithBundleIdentifier:@"com.apple.Music"].count) return nil;
+    NSArray<NSNumber *> *offsets = disco[@"offsets"];
+    long leadout = [disco[@"leadout"] longValue];
+    if (!offsets.count) return nil;
+    // Separadores de unidade (31) e de registo (30): nenhum nome os traz.
+    NSString *guiao =
+        @"tell application \"Music\"\n"
+        @" set us to character id 31\n"
+        @" set rs to character id 30\n"
+        @" set s to first source whose kind is audio CD\n"
+        @" set p to first playlist of s\n"
+        @" set out to \"\"\n"
+        @" repeat with t in tracks of p\n"
+        @"  set out to out & (track number of t) & us & (name of t) & us & (artist of t) & us & (album of t) & us & (album artist of t) & us & (year of t) & us & (duration of t) & rs\n"
+        @" end repeat\n"
+        @" return out\n"
+        @"end tell";
+    NSTask *t = [[NSTask alloc] init];
+    t.executableURL = [NSURL fileURLWithPath:@"/usr/bin/osascript"];
+    t.arguments = @[ @"-e", guiao ];
+    t.environment = @{ @"LC_ALL": @"C" };   // a duração com ponto decimal
+    NSPipe *tubo = [NSPipe pipe];
+    t.standardOutput = tubo;
+    t.standardError = [NSFileHandle fileHandleWithNullDevice];
+    if (![t launchAndReturnError:NULL]) return nil;
+    NSData *d = [tubo.fileHandleForReading readDataToEndOfFile];
+    [t waitUntilExit];
+    if (t.terminationStatus != 0) return nil;
+    NSString *s = [[NSString alloc] initWithData:d encoding:NSUTF8StringEncoding];
+    s = [s stringByTrimmingCharactersInSet:[NSCharacterSet newlineCharacterSet]];
+    NSString *us = [NSString stringWithFormat:@"%C", (unichar)31], *rs = [NSString stringWithFormat:@"%C", (unichar)30];
+    NSMutableArray<NSDictionary *> *faixas = [NSMutableArray array];
+    NSString *album = nil, *artista = nil, *ano = nil;
+    for (NSString *registo in [s componentsSeparatedByString:rs]) {
+        NSArray<NSString *> *c = [registo componentsSeparatedByString:us];
+        if (c.count < 7) continue;
+        [faixas addObject:@{ @"position": @(c[0].integerValue), @"title": c[1], @"_artista": c[2],
+                             @"_duracao": @([c[6] stringByReplacingOccurrencesOfString:@"," withString:@"."].doubleValue) }];
+        if (!album.length) album = c[3];
+        if (!artista.length) artista = c[4].length ? c[4] : c[2];
+        if (!ano.length && c[5].integerValue > 0) ano = c[5];
+    }
+    if (faixas.count != offsets.count || !album.length) return nil;
+    for (NSUInteger k = 0; k < offsets.count; ++k) {
+        long fim = k + 1 < offsets.count ? offsets[k+1].longValue : leadout;
+        double doTOC = (fim - offsets[k].longValue) / 75.0;
+        if (fabs([faixas[k][@"_duracao"] doubleValue] - doTOC) > 2.0) return nil;   // outro disco
+    }
+    NSMutableArray *dasFaixas = [NSMutableArray array];
+    for (NSDictionary *f in faixas) {
+        NSMutableDictionary *mt = [@{ @"position": f[@"position"], @"title": f[@"title"] } mutableCopy];
+        if ([f[@"_artista"] length] && ![f[@"_artista"] isEqualToString:artista]) mt[@"artist-credit"] = @[ @{ @"name": f[@"_artista"] } ];
+        [dasFaixas addObject:mt];
+    }
+    NSMutableDictionary *e = [@{ @"title": album, @"artist-credit": @[ @{ @"name": artista ?: @"" } ], @"_doMusica": @YES,
+                                 @"media": @[ @{ @"position": @1, @"track-count": @(faixas.count), @"tracks": dasFaixas } ] } mutableCopy];
+    if (ano) e[@"date"] = ano;
+    return e;
+}
+
 @interface ZPImportarCD () <NSTableViewDataSource, NSTableViewDelegate, NSWindowDelegate>
 @property (nonatomic, strong) NSTextField *cabecalho, *estado;
 @property (nonatomic, strong) ZPBarraDeProgresso *barra;
@@ -714,6 +783,8 @@ static NSTextField *ZPRotulo(CGFloat tamanho, BOOL negrito) {
             if (!edicao) disco[@"edicaoSemResposta"] = [NSString stringWithFormat:@"%@ (%@ — %@)", escolhida[@"id"],
                                                          ZPCredito(escolhida[@"artist-credit"]), ZPValor(escolhida[@"title"]) ?: @""];
         }
+        // Sem edição do MusicBrainz: os nomes do Música (Gracenote), se os tiver.
+        if (!edicao) edicao = ZPEdicaoDoMusica(disco);
         ZPProcessarCD(pasta, disco, edicao, ^(NSArray<NSURL *> *pastas, NSString *relatorio) {
             if (fraco.geracao == geracao) [fraco processamentoAcabou:pastas relatorio:relatorio];
         });
