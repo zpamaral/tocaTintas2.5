@@ -320,6 +320,8 @@
 "cd_show" = "Show in Finder";
 "cd_unknown" = "MusicBrainz doesn’t know this disc: the names are left to fill in.";
 "cd_no_answer" = "MusicBrainz didn’t answer: the names are left to fill in.";
+"cd_unknown_music" = "MusicBrainz doesn’t know this disc: names from Music.";
+"cd_no_answer_music" = "MusicBrainz didn’t answer: names from Music.";
 "cd_no_audio" = "This disc has no audio tracks.";
 "cd_no_helper" = "The application doesn’t include riporinador.";
 "cd_launch_failed" = "Couldn’t launch riporinador: %@";

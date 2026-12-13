@@ -320,6 +320,8 @@
 "cd_show" = "Mostrar no Finder";
 "cd_unknown" = "O MusicBrainz não conhece este disco: os nomes ficam por pôr.";
 "cd_no_answer" = "O MusicBrainz não respondeu: os nomes ficam por pôr.";
+"cd_unknown_music" = "O MusicBrainz não conhece este disco: nomes do Música.";
+"cd_no_answer_music" = "O MusicBrainz não respondeu: nomes do Música.";
 "cd_no_audio" = "Este disco não tem faixas de áudio.";
 "cd_no_helper" = "A aplicação não traz o riporinador.";
 "cd_launch_failed" = "Não consegui lançar o riporinador: %@";

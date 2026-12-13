@@ -328,6 +328,8 @@
 "cd_show" = "Показать в Finder";
 "cd_unknown" = "MusicBrainz не знает этот диск: названия нужно будет заполнить.";
 "cd_no_answer" = "MusicBrainz не ответил: названия нужно будет заполнить.";
+"cd_unknown_music" = "MusicBrainz не знает этот диск: названия из «Музыки».";
+"cd_no_answer_music" = "MusicBrainz не ответил: названия из «Музыки».";
 "cd_no_audio" = "На этом диске нет звуковых дорожек.";
 "cd_no_helper" = "В приложении нет riporinador.";
 "cd_launch_failed" = "Не удалось запустить riporinador: %@";

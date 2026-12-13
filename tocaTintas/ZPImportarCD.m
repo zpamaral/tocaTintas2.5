@@ -627,12 +627,29 @@ static NSTextField *ZPRotulo(CGFloat tamanho, BOOL negrito) {
 
 - (void)receberEdicoes:(NSArray<NSDictionary *> *)edicoes {
     if (!edicoes.count) {
+        // Sem o MusicBrainz, os nomes do Música (Gracenote), se os tiver; a
+        // pergunta é um osascript, fora da linha principal.
         self.cabecalho.stringValue = [NSString stringWithFormat:@"CD %@", self.disco[@"cddb"]];
-        NSString *nota = edicoes ? NSLocalizedString(@"cd_unknown", @"O MusicBrainz não conhece este disco: os nomes ficam por pôr.")
-                                 : NSLocalizedString(@"cd_no_answer", @"O MusicBrainz não respondeu: os nomes ficam por pôr.");
-        self.window.subtitle = nota;
-        self.escolhido = YES;
-        [self talvezProcessar];
+        NSDictionary *disco = self.disco;
+        NSUInteger geracao = self.geracao;
+        __weak typeof(self) fraco = self;
+        dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+            NSDictionary *doMusica = ZPEdicaoDoMusica(disco);
+            dispatch_async(dispatch_get_main_queue(), ^{
+                if (fraco.geracao != geracao) return;
+                if (doMusica) {
+                    fraco.edicaoEscolhida = doMusica;
+                    fraco.cabecalho.stringValue = [NSString stringWithFormat:@"%@ — %@", ZPCredito(doMusica[@"artist-credit"]), doMusica[@"title"]];
+                    fraco.window.subtitle = edicoes ? NSLocalizedString(@"cd_unknown_music", @"O MusicBrainz não conhece este disco: nomes do Música.")
+                                                    : NSLocalizedString(@"cd_no_answer_music", @"O MusicBrainz não respondeu: nomes do Música.");
+                } else {
+                    fraco.window.subtitle = edicoes ? NSLocalizedString(@"cd_unknown", @"O MusicBrainz não conhece este disco: os nomes ficam por pôr.")
+                                                    : NSLocalizedString(@"cd_no_answer", @"O MusicBrainz não respondeu: os nomes ficam por pôr.");
+                }
+                fraco.escolhido = YES;
+                [fraco talvezProcessar];
+            });
+        });
         return;
     }
     if (edicoes.count == 1) {
@@ -784,7 +801,7 @@ static NSTextField *ZPRotulo(CGFloat tamanho, BOOL negrito) {
                                                          ZPCredito(escolhida[@"artist-credit"]), ZPValor(escolhida[@"title"]) ?: @""];
         }
         // Sem edição do MusicBrainz: os nomes do Música (Gracenote), se os tiver.
-        if (!edicao) edicao = ZPEdicaoDoMusica(disco);
+        if (!edicao) edicao = escolhida[@"_doMusica"] ? escolhida : ZPEdicaoDoMusica(disco);
         ZPProcessarCD(pasta, disco, edicao, ^(NSArray<NSURL *> *pastas, NSString *relatorio) {
             if (fraco.geracao == geracao) [fraco processamentoAcabou:pastas relatorio:relatorio];
         });
