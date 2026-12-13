@@ -2445,11 +2445,11 @@ NSString *ZPProcessarGravacaoAgora(NSURL *wav, NSURL *raiz, NSArray<NSURL *> **p
             por(@"MUSICBRAINZ_RELEASETRACKID", mt[@"id"]);
             if ([m[@"titulo"] length]) por(@"APPLE_MUSICA", ZPDescricaoDoMusica(m));
             if (sonoridade > kZPSemSonoridade) {
-                por(@"REPLAYGAIN_TRACK_GAIN", [NSString stringWithFormat:@"%+.2f dB", ganho]);
+                por(@"REPLAYGAIN_TRACK_GAIN", [NSString stringWithFormat:@"%.2f dB", ganho]);
                 por(@"REPLAYGAIN_TRACK_PEAK", [NSString stringWithFormat:@"%.8f", [f[@"pico"] doubleValue]]);
             }
             if (sonoridadeDoAlbum > kZPSemSonoridade && !jaTinha) {
-                por(@"REPLAYGAIN_ALBUM_GAIN", [NSString stringWithFormat:@"%+.2f dB", ganhoDoAlbum]);
+                por(@"REPLAYGAIN_ALBUM_GAIN", [NSString stringWithFormat:@"%.2f dB", ganhoDoAlbum]);
                 por(@"REPLAYGAIN_ALBUM_PEAK", [NSString stringWithFormat:@"%.8f", picoDoAlbum]);
             }
 
@@ -3001,11 +3001,11 @@ NSString *ZPProcessarCDAgora(NSURL *pastaDosWAV, NSDictionary *disco, NSDictiona
         por(@"MUSICBRAINZ_TRACKID", mt[@"recording"][@"id"]);
         por(@"MUSICBRAINZ_RELEASETRACKID", mt[@"id"]);
         if (sonoridade > kZPSemSonoridade) {
-            por(@"REPLAYGAIN_TRACK_GAIN", [NSString stringWithFormat:@"%+.2f dB", ganho]);
+            por(@"REPLAYGAIN_TRACK_GAIN", [NSString stringWithFormat:@"%.2f dB", ganho]);
             por(@"REPLAYGAIN_TRACK_PEAK", [NSString stringWithFormat:@"%.8f", [f[@"pico"] doubleValue]]);
         }
         if (sonoridadeDoAlbum > kZPSemSonoridade && !jaTinha) {
-            por(@"REPLAYGAIN_ALBUM_GAIN", [NSString stringWithFormat:@"%+.2f dB", ganhoDoAlbum]);
+            por(@"REPLAYGAIN_ALBUM_GAIN", [NSString stringWithFormat:@"%.2f dB", ganhoDoAlbum]);
             por(@"REPLAYGAIN_ALBUM_PEAK", [NSString stringWithFormat:@"%.8f", picoDoAlbum]);
         }
 
