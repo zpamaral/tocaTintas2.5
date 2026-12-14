@@ -436,6 +436,8 @@ static dispatch_queue_t ZPFilaDaPaginaATocar(void);
 @property (nonatomic, strong, nullable) NSMutableArray<NSURL *> *listaProximoBaralho;   // com o aleatório: o ciclo seguinte, já tirado
 @property (nonatomic, strong) NSMutableDictionary<NSString *, NSArray<NSString *> *> *listaInfo;   // chave → artista, título, álbum, lugar
 @property (nonatomic) NSUInteger cicloDaFilaActual;     // muda a cada fila nova ou ciclo novo (a janela larga a ordenação)
+@property (nonatomic) BOOL listaDeFicheiro;             // a lista do ciclo veio de uma M3U8 (não de um CD): o aleatório encadeia por semelhança
+@property (nonatomic) NSUInteger cicloEncadeado;      // o cicloDaFilaActual + 1 do último pedido ao «ordenar» (0: nenhum), para não pedir duas vezes
 // Uma estação não baralha: o aleatório que estava ligado fica suspenso (o botão
 // em cinzento-claro) e volta quando a estação dá lugar a outra lista.
 @property (nonatomic) BOOL aleatorioSuspenso;
@@ -5000,7 +5002,9 @@ static NSString *ZPLinhaDoURL(NSURL *url) {
 
     [self adoptarLista:trackURLs];
     [self comecarAListaDoCiclo];
+    self.listaDeFicheiro = YES;
     [self acertarOAleatorioDaEstacao];
+    [self encadearOAleatorioDaLista:NO];
 }
 
 // Passa a tocar por esta lista: a de um ficheiro M3U ou a de uma estação.
@@ -5675,6 +5679,7 @@ static NSMutableDictionary<NSString *, NSArray<NSString *> *> *ZPLerInfoDaEstaca
 }
 
 - (void)largarAListaDoCiclo {
+    self.listaDeFicheiro = NO;
     if (!self.listaDoCiclo) return;
     self.listaDoCiclo = nil;
     self.listaInfo = nil;
@@ -5716,7 +5721,110 @@ static NSMutableDictionary<NSString *, NSArray<NSString *> *> *ZPLerInfoDaEstaca
         for (NSURL *u in self.shuffledTracks) self.shuffledToOriginalMap[u] = u;
     }
     [self esquecerOsAjustesDaLista];
+    // Cada ciclo tem a sua semente: a primeira do baralho novo.
+    [self encadearOAleatorioDaLista:YES];
     if (refeita) dispatch_async(dispatch_get_main_queue(), ^{ [self createComboBox]; });
+}
+
+// O aleatório de uma lista M3U8 (pedido do ZP a 2026-12-14): a faixa de que se
+// parte sorteia-se (ou é a que já está a tocar), e o resto segue-a por
+// semelhança, pela regra das estações: em ondas, sem o mesmo artista nas
+// últimas três faixas se houver alternativa (ver o «ordenar» do vectorizar).
+// Enquanto o vectorizar não responde (uns segundos, com o disco externo a
+// acordar) vale o baralho; a resposta muda só o que ainda não tocou. Sem
+// vectorizar, sem base ou com a semente sem assinatura, fica o baralho.
+// Com `sementeNaCabeca`, a semente é a primeira da fila (um ciclo novo); sem
+// ele, é a faixa da posição actual, que passa para a cabeça.
+- (void)encadearOAleatorioDaLista:(BOOL)sementeNaCabeca {
+    if (!self.isShuffleModeActive || !self.listaDeFicheiro || ![self haListaCorrente]) return;
+    NSMutableArray<NSURL *> *fila = [self.shuffledTracks mutableCopy];
+    if (fila.count < 3) return;
+    // Abrir uma lista pode religar o aleatório suspenso por uma estação, que já
+    // pede a ordem: um pedido por ciclo basta.
+    if (self.cicloEncadeado == self.cicloDaFilaActual + 1) return;
+    NSURL *vectorizar = ZPVectorizar();
+    NSString *base = [[self loadSongsDirectoryPath] stringByAppendingPathComponent:@".fonoteca.sqlite"];
+    if (!vectorizar || ![[NSFileManager defaultManager] fileExistsAtPath:base]) return;
+    NSInteger i = self.currentTrackIndex;
+    if (!sementeNaCabeca && i > 0 && i < (NSInteger)fila.count) {
+        NSURL *semente = fila[i];
+        [fila removeObjectAtIndex:i];
+        [fila insertObject:semente atIndex:0];
+        self.shuffledTracks = [fila mutableCopy];
+        self.currentTrackIndex = 0;
+    }
+    // Uma linha por faixa, a semente na primeira: o caminho ou «musica:PID».
+    NSMutableDictionary<NSString *, NSURL *> *porChave = [NSMutableDictionary dictionaryWithCapacity:fila.count];
+    NSMutableString *linhas = [NSMutableString string];
+    for (NSURL *u in fila) {
+        NSString *chave = ZPChaveDaLinha(u);
+        if (porChave[chave]) continue;
+        porChave[chave] = u;
+        [linhas appendFormat:@"%@\n", chave];
+    }
+    NSString *ficheiro = [NSTemporaryDirectory() stringByAppendingPathComponent:
+                          [NSString stringWithFormat:@"tocaTintas-ordenar-%@.txt", NSUUID.UUID.UUIDString]];
+    if (![linhas writeToFile:ficheiro atomically:YES encoding:NSUTF8StringEncoding error:NULL]) return;
+    NSTask *task = [[NSTask alloc] init];
+    task.executableURL = vectorizar;
+    NSMutableArray<NSString *> *argumentos = [@[@"ordenar", base, ficheiro] mutableCopy];
+    [argumentos addObjectsFromArray:ZPStationArguments()];   // as ondas das Definições ▸ Estação
+    NSString *mapa = [[self loadSongsDirectoryPath] stringByAppendingPathComponent:@".mapa-do-catalogo.sqlite"];
+    if ([[NSFileManager defaultManager] fileExistsAtPath:mapa]) [argumentos addObjectsFromArray:@[@"--mapa", mapa]];
+    task.arguments = argumentos;
+    task.standardInput = [NSFileHandle fileHandleWithNullDevice];
+    NSPipe *saida = [NSPipe pipe], *erros = [NSPipe pipe];
+    task.standardOutput = saida;
+    task.standardError = erros;
+    if (![task launchAndReturnError:NULL]) {
+        [[NSFileManager defaultManager] removeItemAtPath:ficheiro error:NULL];
+        return;
+    }
+    NSUInteger ciclo = self.cicloDaFilaActual;
+    self.cicloEncadeado = ciclo + 1;
+    __weak typeof(self) fraco = self;
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        NSData *dados = [saida.fileHandleForReading readDataToEndOfFile];
+        NSData *queixas = [erros.fileHandleForReading readDataToEndOfFile];
+        [task waitUntilExit];
+        int estado = task.terminationStatus;
+        [[NSFileManager defaultManager] removeItemAtPath:ficheiro error:NULL];
+        NSString *texto = [[NSString alloc] initWithData:dados encoding:NSUTF8StringEncoding] ?: @"";
+        dispatch_async(dispatch_get_main_queue(), ^{
+            __strong typeof(fraco) forte = fraco;
+            if (!forte) return;
+            if (estado != 0) {
+                NSLog(@"[Aleatório] vectorizar ordenar saiu com %d: %@", estado,
+                      [[NSString alloc] initWithData:queixas encoding:NSUTF8StringEncoding]);
+                return;
+            }
+            // Entretanto mudou a lista, o ciclo, o aleatório, ou a janela «A
+            // seguir» mexeu na fila: a ordem que chega já não é para esta.
+            if (!forte.isShuffleModeActive || !forte.listaDeFicheiro || ![forte haListaCorrente]
+                || forte.cicloDaFilaActual != ciclo || forte.listaFila) return;
+            NSArray<NSURL *> *actual = forte.shuffledTracks;
+            NSMutableArray<NSURL *> *ordenada = [NSMutableArray arrayWithCapacity:actual.count];
+            for (NSString *linha in [texto componentsSeparatedByString:@"\n"]) {
+                NSURL *u = linha.length ? porChave[linha] : nil;
+                if (u) [ordenada addObject:u];
+            }
+            if (ordenada.count != actual.count || ![[NSSet setWithArray:ordenada] isEqualToSet:[NSSet setWithArray:actual]]) return;
+            // O que já tocou (ou está a tocar) fica; o resto vem pela ordem nova.
+            NSInteger agora = forte.currentTrackIndex;
+            NSMutableArray<NSURL *> *nova = agora >= 0 && agora < (NSInteger)actual.count
+                ? [[actual subarrayWithRange:NSMakeRange(0, (NSUInteger)agora + 1)] mutableCopy] : [NSMutableArray array];
+            NSSet<NSURL *> *ja = [NSSet setWithArray:nova];
+            for (NSURL *u in ordenada) if (![ja containsObject:u]) [nova addObject:u];
+            forte.shuffledTracks = nova;
+            forte.shuffledToOriginalMap = [NSMutableDictionary dictionary];
+            for (NSURL *u in nova) forte.shuffledToOriginalMap[u] = u;
+            [forte prefetchNextTrack];
+            [forte.descobertas refazerSeAVista];
+            #ifdef DEBUG
+            NSLog(@"[Aleatório] lista encadeada por semelhança a partir de %@", ordenada.firstObject.lastPathComponent);
+            #endif
+        });
+    });
 }
 
 // Artista, título, álbum e lugar no álbum de cada faixa de uma lista: da
@@ -10704,6 +10812,10 @@ static const NSTimeInterval kCavaEsperaAteApagar = 0.2;
     // Faixa em curso que não esteja na fila nova não devia acontecer — as duas
     // listas têm os mesmos ficheiros —, mas se acontecer o índice fica como
     // estava: mais vale a faixa seguinte sair trocada do que interromper esta.
+
+    // Numa lista M3U8, o resto segue a faixa em curso (ou a sorteada) por
+    // semelhança; até o vectorizar responder, vale o baralho.
+    if (self.isShuffleModeActive) [self encadearOAleatorioDaLista:NO];
 
     // A linha seleccionada na lista de músicas não muda de faixa, só de índice de
     // origem, portanto isto costuma ser um não-evento; deixá-la no marcador, como

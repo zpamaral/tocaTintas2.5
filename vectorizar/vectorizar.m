@@ -34,6 +34,11 @@
 //        os vizinhos por ordem de semelhança. Se a semente ainda não tiver
 //        assinatura, calcula-a (e guarda-a, se a música for da fonoteca).
 //        Sai com 3 se a semente não servir e com 4 se a base não tiver assinaturas.
+//    vectorizar ordenar BASE LISTA [--ondas 5] [--mapa MAPA]
+//        O aleatório de uma lista: as linhas de LISTA (caminhos ou
+//        «musica:PID», a semente na primeira) pela ordem da estação, todas e
+//        uma vez cada, sem repetir um artista das últimas três se houver
+//        alternativa. Sai com 3 se a semente não tiver assinatura.
 //    vectorizar mapear BASE MAPA
 //    vectorizar falhou MAPA PID
 //    vectorizar importar BASE lista.tsv saída
@@ -1449,6 +1454,146 @@ static int ZPModoEstacao(NSString *base, NSString *semente, NSUInteger quantas, 
     return 0;
 }
 
+#pragma mark - Ordenar
+
+// O aleatório de uma lista M3U8 (pedido do ZP a 2026-12-14): a primeira faixa
+// sorteia-se no tocaTintas, e o resto da lista segue-a por semelhança, pela
+// regra da estação — em ondas, cada uma a ir de perto da semente para longe, e
+// a seguinte a voltar. Ao contrário da estação, não se escolhe nada: saem
+// todas as linhas que entraram, cada uma uma vez. Os limites por artista e por
+// álbum da estação não podem valer, por isso, mas serve-lhes de sucedâneo o
+// afastamento: uma faixa de um artista que tocou nas últimas três passa para
+// mais adiante, se houver outra para pôr no lugar dela (por semelhança pura, um
+// álbum tocava-se quase inteiro de seguida). As faixas sem assinatura
+// (ficheiros chegados há pouco, linhas do Música sem excerto) espalham-se ao
+// acaso.
+//
+// LISTA é um ficheiro com uma linha por faixa — o caminho (NFC) ou
+// «musica:PID» —, a semente na primeira. Escreve as mesmas linhas pela ordem
+// nova, a semente à cabeça. Sai com 3 se a semente não tiver assinatura.
+static int ZPModoOrdenar(NSString *base, NSString *ficheiroDaLista) {
+    NSString *texto = [NSString stringWithContentsOfFile:ficheiroDaLista encoding:NSUTF8StringEncoding error:NULL];
+    if (!texto) { fprintf(stderr, "Não consegui ler «%s».\n", ficheiroDaLista.UTF8String); return 1; }
+    NSMutableArray<NSString *> *linhas = [NSMutableArray array];
+    NSMutableSet<NSString *> *vistas = [NSMutableSet set];
+    for (NSString *l in [texto componentsSeparatedByString:@"\n"]) {
+        NSString *linha = [l stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+        if (!linha.length || [vistas containsObject:linha]) continue;
+        [vistas addObject:linha];
+        [linhas addObject:linha];
+    }
+    NSUInteger n = linhas.count;
+    if (n == 0) return 0;
+    if (n <= 2) { for (NSString *l in linhas) printf("%s\n", l.UTF8String); return 0; }
+
+    sqlite3 *db = ZPAbrirBase(base);
+    if (!db) return 1;
+    sqlite3 *mapa = ZPAbrirMapa();
+    // De cada linha: a assinatura (fina, se a música já a tiver) e o artista e
+    // o álbum, para o afastamento.
+    float *vectores = calloc(n * kDimensao, sizeof(float));
+    BOOL *temVector = calloc(n, sizeof(BOOL));
+    NSMutableArray<NSString *> *artistas = [NSMutableArray arrayWithCapacity:n];
+    sqlite3_stmt *doFicheiro = NULL, *doMusica = NULL;
+    sqlite3_prepare_v2(db, "SELECT m.artista, m.album, (SELECT a.vector FROM assinaturas a WHERE a.musica = m.id"
+                           " AND a.modelo IN (?2, ?3) ORDER BY a.modelo = ?3 DESC LIMIT 1)"
+                           " FROM ficheiros f JOIN musicas m ON m.id = f.musica WHERE f.caminho = ?1", -1, &doFicheiro, NULL);
+    if (mapa) sqlite3_prepare_v2(mapa, "SELECT f.artista, f.album, a.vector FROM faixas f"
+                                       " LEFT JOIN assinaturas a ON a.faixa = f.id AND a.modelo = ?2 WHERE f.pid = ?1",
+                                 -1, &doMusica, NULL);
+    for (NSUInteger i = 0; i < n; ++i) {
+        NSString *linha = linhas[i];
+        BOOL doMapa = [linha hasPrefix:@"musica:"];
+        sqlite3_stmt *s = doMapa ? doMusica : doFicheiro;
+        NSString *artista = @"", *album = @"";
+        if (s) {
+            sqlite3_reset(s);
+            sqlite3_bind_text(s, 1, (doMapa ? [linha substringFromIndex:7].uppercaseString : linha.precomposedStringWithCanonicalMapping).UTF8String,
+                              -1, SQLITE_TRANSIENT);
+            sqlite3_bind_text(s, 2, doMapa ? kModeloDoExcerto : kModelo, -1, SQLITE_STATIC);
+            if (!doMapa) sqlite3_bind_text(s, 3, kModeloFino, -1, SQLITE_STATIC);
+            if (sqlite3_step(s) == SQLITE_ROW) {
+                artista = ZPTexto(s, 0);
+                album = ZPTexto(s, 1);
+                if (sqlite3_column_bytes(s, 2) == kBytesDaAssinatura) {
+                    ZPAssinaturaParaVector(sqlite3_column_blob(s, 2), vectores + i * kDimensao);
+                    temVector[i] = YES;
+                }
+            }
+        }
+        // A chave do artista; sem artista conhecido, a própria linha (não se afasta de nada).
+        [artistas addObject:artista.length ? ZPChaveDoArtista(artista, album) : linha];
+    }
+    sqlite3_finalize(doFicheiro);
+    sqlite3_finalize(doMusica);
+    sqlite3_close(mapa);
+    sqlite3_close(db);
+    if (!temVector[0]) {
+        fprintf(stderr, "A semente «%s» não tem assinatura.\n", linhas[0].UTF8String);
+        free(vectores); free(temVector);
+        return 3;
+    }
+
+    // Semelhança à semente das que têm assinatura, por ordem decrescente.
+    NSMutableArray<NSNumber *> *comVector = [NSMutableArray array], *semVector = [NSMutableArray array];
+    for (NSUInteger i = 1; i < n; ++i) [(temVector[i] ? comVector : semVector) addObject:@(i)];
+    NSUInteger m = comVector.count;
+    float *semelhanca = malloc(MAX(m, 1) * sizeof(float));
+    vDSP_Length *ordem = malloc(MAX(m, 1) * sizeof(vDSP_Length));
+    for (NSUInteger k = 0; k < m; ++k) {
+        float c = 0;
+        vDSP_dotpr(vectores, 1, vectores + comVector[k].unsignedIntegerValue * kDimensao, 1, &c, kDimensao);
+        semelhanca[k] = c;
+        ordem[k] = k;
+    }
+    if (m) vDSP_vsorti(semelhanca, ordem, NULL, m, -1);
+
+    // As ondas, como na estação (ver ZPModoEstacao).
+    NSUInteger ondas = MAX(MIN(gOndas, m), (NSUInteger)1);
+    NSMutableArray<NSNumber *> *sequencia = [NSMutableArray arrayWithCapacity:n];
+    for (NSUInteger onda = 0; onda < ondas; ++onda) {
+        for (NSUInteger k = onda; k < m; k += ondas) [sequencia addObject:comVector[ordem[k]]];
+    }
+    free(semelhanca);
+    free(ordem);
+    free(vectores);
+    free(temVector);
+
+    // As sem assinatura, ao acaso pelo meio.
+    for (NSNumber *i in semVector) {
+        [sequencia insertObject:i atIndex:arc4random_uniform((uint32_t)sequencia.count + 1)];
+    }
+
+    // O afastamento: a seguir a cada faixa vem a primeira das que faltam cujo
+    // artista não tocou nas últimas três. Só a anterior não chegava: um artista
+    // que domine a vizinhança da semente saía uma faixa sim, outra não (a
+    // Billie Holiday, na Jazz, a partir da Sarah Vaughan). Se não houver
+    // nenhuma assim, o intervalo encolhe; no fim, vai a primeira.
+    static const NSUInteger kIntervalo = 3;
+    NSMutableArray<NSNumber *> *saida = [NSMutableArray arrayWithObject:@0];
+    NSUInteger adiadas = 0;
+    while (sequencia.count) {
+        NSUInteger j = NSNotFound;
+        for (NSUInteger intervalo = kIntervalo; intervalo > 0 && j == NSNotFound; --intervalo) {
+            NSMutableSet<NSString *> *recentes = [NSMutableSet set];
+            for (NSUInteger k = saida.count > intervalo ? saida.count - intervalo : 0; k < saida.count; ++k) {
+                [recentes addObject:artistas[saida[k].unsignedIntegerValue]];
+            }
+            for (NSUInteger x = 0; x < sequencia.count; ++x) {
+                if (![recentes containsObject:artistas[sequencia[x].unsignedIntegerValue]]) { j = x; break; }
+            }
+        }
+        if (j == NSNotFound) j = 0;
+        if (j > 0) ++adiadas;
+        [saida addObject:sequencia[j]];
+        [sequencia removeObjectAtIndex:j];
+    }
+    fprintf(stderr, "ordenar: %lu faixas, %lu sem assinatura, %lu ondas, %lu adiadas por o artista ter tocado há pouco\n",
+            (unsigned long)n, (unsigned long)semVector.count, (unsigned long)ondas, (unsigned long)adiadas);
+    for (NSNumber *i in saida) printf("%s\n", linhas[i.unsignedIntegerValue].UTF8String);
+    return 0;
+}
+
 #pragma mark - Associar
 
 // A consulta externa. A partir do artista da faixa que toca, pergunta-se à
@@ -2487,6 +2632,7 @@ int main(int argc, const char *argv[]) {
             gSementeTitulo = titulo.precomposedStringWithCanonicalMapping;
         }
         if (args.count == 3 && [args[0] isEqualToString:@"estacao"]) return ZPModoEstacao(args[1], args[2], quantas, porArtista, porAlbum);
+        if (args.count == 3 && [args[0] isEqualToString:@"ordenar"]) return ZPModoOrdenar(args[1], args[2]);
         if (args.count == 4 && [args[0] isEqualToString:@"importar"]) return ZPModoImportar(args[1], args[2], args[3]);
         if (args.count != 2) {
             fprintf(stderr, "uso: vectorizar actualizar BASE\n"
@@ -2498,6 +2644,7 @@ int main(int argc, const char *argv[]) {
                             "     vectorizar mapear BASE MAPA\n"
                             "     vectorizar falhou MAPA PID\n"
                             "     vectorizar estacao BASE (caminho | uuid | musica:PID) [-n 50] [--por-artista 3] [--por-album 2] [--da-semente 0.2] [--ancora-das-listas 0.03] [--listas PASTA] [--mapa MAPA] [--origens REGRAS.json] [--artista A --album B --titulo T]\n"
+                            "     vectorizar ordenar BASE LISTA [--ondas 5] [--mapa MAPA]\n"
                             "     vectorizar importar BASE lista.tsv saída\n"
                             "     vectorizar [--modelo M.mlmodelc] [--cpu] [--loja] lista.tsv saída\n"
                             "     vectorizar --excerto segundos ficheiro pcm.f32\n"
