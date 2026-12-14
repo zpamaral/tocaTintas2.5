@@ -332,6 +332,9 @@ static dispatch_queue_t ZPFilaDaPaginaATocar(void);
 @property (nonatomic) BOOL capaEhGenerica;
 @property (nonatomic, strong, nullable) NSView *capaGiratoria;
 @property (nonatomic) BOOL capaPassouOMeio;
+// A faixa a que o ⏮️ levou: a capa dela roda ao contrário, como quem volta a
+// página. Só vale para essa faixa; a seguinte, seja como for, roda para a frente.
+@property (nonatomic, strong, nullable) NSURL *capaParaTrasDe;
 @property (atomic) NSUInteger flacCapasLidas;
 - (void)mostrarCapa:(nullable NSImage *)capa doAlbum:(nullable NSString *)album;
 
@@ -12747,6 +12750,9 @@ didReceiveNotificationResponse:(UNNotificationResponse *)resposta
     self.aAndarParaTras = YES;
     [self playAudio];
     self.aAndarParaTras = NO;
+    // A capa chega depois, pela leitura das etiquetas: fica dito para qual
+    // faixa a rotação é ao contrário.
+    self.capaParaTrasDe = self.currentTrackURL;
 }
 
 - (void)forwardTrack {
@@ -13764,8 +13770,12 @@ static id ZPConteudoDaCamada(NSImage *imagem, CGFloat escala) {
     self.capaPassouOMeio = NO;
 
     const CFTimeInterval quarto = 0.25;   // meio segundo a volta inteira
+    // Para a frente, o lado direito afasta-se; depois do ⏮️, o esquerdo.
+    BOOL paraTras = self.capaParaTrasDe && [self.capaParaTrasDe isEqual:self.currentTrackURL];
+    self.capaParaTrasDe = nil;
+    const CGFloat sentido = paraTras ? -1.0 : 1.0;
     __weak typeof(self) fraco = self;
-    ZPRodarCamada(face, 0, M_PI_2, kCAMediaTimingFunctionEaseIn, quarto, ^{
+    ZPRodarCamada(face, 0, sentido * M_PI_2, kCAMediaTimingFunctionEaseIn, quarto, ^{
         __strong typeof(fraco) forte = fraco;
         if (!forte) return;
         forte.capaPassouOMeio = YES;
@@ -13773,7 +13783,7 @@ static id ZPConteudoDaCamada(NSImage *imagem, CGFloat escala) {
         [CATransaction setDisableActions:YES];
         face.contents = ZPConteudoDaCamada(forte.coverArtView.image, escala);   // a mais recente
         [CATransaction commit];
-        ZPRodarCamada(face, -M_PI_2, 0, kCAMediaTimingFunctionEaseOut, quarto, ^{
+        ZPRodarCamada(face, -sentido * M_PI_2, 0, kCAMediaTimingFunctionEaseOut, quarto, ^{
             __strong typeof(fraco) forte2 = fraco;
             forte2.coverArtView.hidden = NO;
             [palco removeFromSuperview];
