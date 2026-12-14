@@ -322,6 +322,19 @@ static dispatch_queue_t ZPFilaDaPaginaATocar(void);
 
 @property (nonatomic, strong) NSImageView *coverArtView;
 
+// A capa que roda (ver -mostrarCapa:doAlbum:). albumDaCapa: o álbum da capa à
+// vista (ou o caminho da faixa, se não houver álbum); capaEhGenerica: está à
+// vista o CD genérico (placeholder.png); capaGiratoria: a vista com a camada
+// que roda, por cima da capa, só durante a rotação; capaPassouOMeio: a rotação
+// já vai na segunda metade, com a capa nova; flacCapasLidas: imagens PICTURE
+// da FLAC em leitura, para pôr o CD genérico se não houver nenhuma.
+@property (nonatomic, copy, nullable) NSString *albumDaCapa;
+@property (nonatomic) BOOL capaEhGenerica;
+@property (nonatomic, strong, nullable) NSView *capaGiratoria;
+@property (nonatomic) BOOL capaPassouOMeio;
+@property (atomic) NSUInteger flacCapasLidas;
+- (void)mostrarCapa:(nullable NSImage *)capa doAlbum:(nullable NSString *)album;
+
 // CD de áudio montado (ver «CD de áudio»). As faixas do disco vão para uma lista
 // temporária; o que se mostra de cada uma vem da fonoteca, pelo identificador
 // freedb. cdFaixas: caminho da faixa no disco → título, artista, álbum, número e,
@@ -7183,14 +7196,13 @@ static NSString *ZPDesescaparXmcd(NSString *s) {
     NSString *titulo = [NSString stringWithFormat:@"%@. %@", info[@"numero"], info[@"titulo"]];
     NSString *artista = info[@"artista"];
     NSString *album = info[@"album"];
-    NSImage *capa = self.cdCapa ? [[NSImage alloc] initWithData:self.cdCapa] : nil;
-    if (capa.size.width <= 0) capa = [NSImage imageNamed:@"placeholder"];
+    NSImage *capa = self.cdCapa ? [[NSImage alloc] initWithData:self.cdCapa] : nil;   // sem ela, o CD genérico
 
     dispatch_async(dispatch_get_main_queue(), ^{
         [self.titleLabel setStringValue:titulo];
         [self.artistLabel setStringValue:artista];
         [self.albumLabel setStringValue:album];
-        [self.coverArtView setImage:capa];
+        [self mostrarCapa:capa doAlbum:album];
         [self triggerNowPlayingNotificationWithTitle:titulo artist:artista album:album];
     });
 }
@@ -7244,7 +7256,7 @@ static NSString *ZPDesescaparXmcd(NSString *s) {
         self.albumLabel.stringValue = @"";
         self.titleLabel.stringValue = @"";
         self.playCountLabel.stringValue = @"";
-        self.coverArtView.image = nil;
+        [self mostrarCapa:nil doAlbum:nil];
     }
 
     if (listaDoCD) {
@@ -7480,8 +7492,8 @@ static NSData *gOpusKeptData = nil;
 
         // Update album art image using decoder.albumArt
         dispatch_block_t updateUIBlock = ^{
+            [self mostrarCapa:decoder.albumArt doAlbum:decoder.album];   // sem ela, o CD genérico
             if (decoder.albumArt) {
-                self.coverArtView.image = decoder.albumArt;        // Update artist label
                 self.artistLabel.stringValue = decoder.artist ?: @"Unknown Artist";
                 // Update album label
                 self.albumLabel.stringValue = decoder.album ?: @"Unknown Album";
@@ -7509,7 +7521,7 @@ static NSData *gOpusKeptData = nil;
         // Handle case when metadata extraction fails. A imagem genérica é a
         // placeholder.png dos recursos; a «defaultAlbumArt» que aqui estava não
         // existia no projecto e deixava a capa vazia.
-        self.coverArtView.image = [NSImage imageNamed:@"placeholder"];
+        [self mostrarCapa:nil doAlbum:nil];
         self.artistLabel.stringValue = @"Unknown Artist";
         self.albumLabel.stringValue = @"Unknown Album";
         self.titleLabel.stringValue = @"Unknown Title";
@@ -7788,17 +7800,20 @@ static NSData *gOpusKeptData = nil;
     }
 
     // Process the file until all metadata is read
+    self.flacCapasLidas = 0;
     if (!FLAC__stream_decoder_process_until_end_of_metadata(decoder)) {
         #ifdef DEBUG
         NSLog(@"Error: Failed to process FLAC metadata for file: %@", fileURL.path);
         #endif
     } else {
-        // Create a dispatch block for UI updates
+        BOOL semCapa = self.flacCapasLidas == 0;
         dispatch_block_t updateUI = ^{
             // Access the UI elements safely on the main thread
             NSString *artist = self.artistLabel.stringValue;
             NSString *album = self.albumLabel.stringValue;
             NSString *title = [self tituloSemMarca];
+            // Sem PICTURE: o CD genérico, e não a capa da faixa anterior.
+            if (semCapa) [self mostrarCapa:nil doAlbum:album];
 
             // Trigger the notification now that metadata is fully extracted
             [self triggerNowPlayingNotificationWithTitle:title artist:artist album:album];
@@ -7997,9 +8012,11 @@ void flac_metadata_callback(const FLAC__StreamDecoder *decoder,
                 if (imageData) {
                     NSImage *coverArt = [[NSImage alloc] initWithData:imageData];
                     if (coverArt) {
-                        // Use a block to update the UI on the main thread
+                        self.flacCapasLidas += 1;
+                        // O álbum já está na etiqueta: o bloco VORBIS_COMMENT
+                        // vem antes e a fila principal é por ordem.
                         dispatch_block_t updateCoverArt = ^{
-                            [self.coverArtView setImage:coverArt];
+                            [self mostrarCapa:coverArt doAlbum:self.albumLabel.stringValue];
                             #ifdef DEBUG
                             NSLog(@"Cover Art updated successfully.");
                             #endif
@@ -8463,7 +8480,7 @@ static NSData *gWvKeptData = nil;
         [self.titleLabel setStringValue:[self comMarcaDaEstacao:formattedTitle]];
 
         NSImage *capa = coverArtData ? [[NSImage alloc] initWithData:coverArtData] : nil;
-        [self.coverArtView setImage:(capa.size.width > 0 ? capa : nil)];
+        [self mostrarCapa:capa doAlbum:album];
 
         [self triggerNowPlayingNotificationWithTitle:formattedTitle artist:artist album:album];
     });
@@ -9343,15 +9360,15 @@ void MyAudioQueueOutputCallback(void *inUserData, AudioQueueRef inAQ, AudioQueue
         if (coverArtData) {
             NSImage *coverImage = [[NSImage alloc] initWithData:coverArtData];
             if (coverImage && coverImage.size.width > 0) {
-                [self.coverArtView setImage:coverImage];
+                [self mostrarCapa:coverImage doAlbum:album];
             } else {
                 #ifdef DEBUG
                 NSLog(@"Failed to create image from cover art data.");
                 #endif
-                [self.coverArtView setImage:nil];
+                [self mostrarCapa:nil doAlbum:album];
             }
         } else {
-            [self.coverArtView setImage:nil]; // no cover art
+            [self mostrarCapa:nil doAlbum:album]; // no cover art
         }
 
         // Trigger notification
@@ -13108,7 +13125,7 @@ didReceiveNotificationResponse:(UNNotificationResponse *)resposta
                         [self.artistLabel setStringValue:artist];
                         [self.albumLabel setStringValue:album];
                         [self.titleLabel setStringValue:[self comMarcaDaEstacao:formattedTitle]];
-                        [self.coverArtView setImage:coverArt ?: nil];
+                        [self mostrarCapa:coverArt doAlbum:album];
                     });
 
                     dispatch_async(dispatch_get_main_queue(), ^{
@@ -13559,10 +13576,8 @@ static BOOL ZPEDoCatalogo(NSDictionary *m) {
             self.capaDoMusicaAlbum = m[@"album"];
         }
         NSImage *capa = dados ? [[NSImage alloc] initWithData:dados] : nil;
-        if (capa.size.width > 0) {
-            self.coverArtView.image = capa;
-        } else {
-            self.coverArtView.image = [NSImage imageNamed:@"placeholder"];
+        [self mostrarCapa:capa doAlbum:m[@"album"]];   // sem ela, o CD genérico até chegar a do catálogo
+        if (capa.size.width <= 0) {
             [self procurarCapaDoMusicaNoCatalogo:m[@"artista"] album:m[@"album"]
                                         titulo:m[@"titulo"] duracao:[m[@"duracao"] doubleValue] faixa:chave];
         }
@@ -13662,6 +13677,111 @@ static BOOL ZPEDoCatalogo(NSDictionary *m) {
     return YES;
 }
 
+#pragma mark - Capa que roda
+
+// Meia volta da camada c em torno do eixo vertical, de «de» a «para» (radianos).
+static void ZPRodarCamada(CALayer *c, CGFloat de, CGFloat para, NSString *curva,
+                          CFTimeInterval duracao, void (^fim)(void)) {
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    [CATransaction setCompletionBlock:fim];
+    CABasicAnimation *a = [CABasicAnimation animationWithKeyPath:@"transform.rotation.y"];
+    a.fromValue = @(de);
+    a.toValue = @(para);
+    a.duration = duracao;
+    a.timingFunction = [CAMediaTimingFunction functionWithName:curva];
+    c.transform = CATransform3DMakeRotation(para, 0, 1, 0);
+    [c addAnimation:a forKey:@"rodar"];
+    [CATransaction commit];
+}
+
+static id ZPConteudoDaCamada(NSImage *imagem, CGFloat escala) {
+    return [imagem layerContentsForContentsScale:[imagem recommendedLayerContentsScale:escala]];
+}
+
+// A capa à vista (pedido do ZP a 2026-12-14). Todas as capas passam por aqui;
+// sem capa (nil ou vazia) mostra-se o CD genérico. Ao mudar de álbum a capa dá
+// meia volta em torno do eixo vertical, como um cartão: a antiga roda até ficar
+// de perfil, troca-se, e a nova acaba a volta (dois quartos, porque meia volta
+// seguida mostrava a nova ao espelho). Dentro do mesmo álbum não roda: troca-se
+// sem animação, e a falta de capa numa faixa deixa ficar a do álbum. Roda
+// também do CD genérico para a capa que chegue depois (a do catálogo, no Música).
+//
+// Os pedidos que chegam durante a rotação só mudam o destino: antes do meio, a
+// nova entra no meio; depois, entra já. O coverArtView tem sempre a capa nova,
+// para quem a lê (página «a tocar», notificação, «A tocar» do sistema); durante
+// a rotação está escondido, e o que se vê é uma camada própria por cima — a do
+// NSImageView é do AppKit, que lhe mexe no anchorPoint e na transformação.
+- (void)mostrarCapa:(NSImage *)capa doAlbum:(NSString *)album {
+    if (!NSThread.isMainThread) {
+        dispatch_async(dispatch_get_main_queue(), ^{ [self mostrarCapa:capa doAlbum:album]; });
+        return;
+    }
+    BOOL generica = capa.size.width <= 0;
+    // Sem álbum, o «álbum» é a faixa: roda a cada faixa, mas não duas vezes na mesma.
+    NSString *chave = album.length && ![album isEqualToString:@"Unknown Album"] ? album : self.currentTrackURL.path;
+    BOOL mesmoAlbum = chave.length && [chave isEqualToString:self.albumDaCapa];
+    NSImageView *vista = self.coverArtView;
+    NSImage *antiga = vista.image;
+    if (generica && mesmoAlbum && antiga) return;   // fica a do álbum (ou o CD que lá está)
+    NSImage *nova = generica ? [NSImage imageNamed:@"placeholder"] : capa;
+    BOOL eraGenerica = self.capaEhGenerica;
+    self.albumDaCapa = chave;
+    self.capaEhGenerica = generica;
+    vista.image = nova;
+
+    CGFloat escala = vista.window.backingScaleFactor ?: 2.0;
+    if (self.capaGiratoria) {   // já a rodar: muda só o destino
+        if (self.capaPassouOMeio) {
+            self.capaGiratoria.layer.sublayers.firstObject.contents = ZPConteudoDaCamada(nova, escala);
+        }
+        return;
+    }
+    BOOL rodar = antiga && antiga != nova
+              && (!mesmoAlbum || eraGenerica != generica)
+              && !(generica && eraGenerica)                       // de CD genérico para CD genérico, nada
+              && (vista.window.occlusionState & NSWindowOcclusionStateVisible)
+              && !NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion;
+    if (!rodar) return;
+
+    // O palco: uma vista que hospeda camadas, com perspectiva, no lugar da capa.
+    NSView *palco = [[NSView alloc] initWithFrame:vista.frame];
+    CALayer *raiz = [CALayer layer];
+    palco.layer = raiz;
+    palco.wantsLayer = YES;
+    CATransform3D perspectiva = CATransform3DIdentity;
+    perspectiva.m34 = -1.0 / 400.0;
+    raiz.sublayerTransform = perspectiva;
+    CALayer *face = [CALayer layer];
+    face.frame = (CGRect){CGPointZero, vista.bounds.size};
+    face.contentsGravity = kCAGravityResizeAspect;
+    face.contentsScale = escala;
+    face.contents = ZPConteudoDaCamada(antiga, escala);
+    [raiz addSublayer:face];
+    [vista.superview addSubview:palco positioned:NSWindowAbove relativeTo:vista];
+    vista.hidden = YES;
+    self.capaGiratoria = palco;
+    self.capaPassouOMeio = NO;
+
+    const CFTimeInterval quarto = 0.25;   // meio segundo a volta inteira
+    __weak typeof(self) fraco = self;
+    ZPRodarCamada(face, 0, M_PI_2, kCAMediaTimingFunctionEaseIn, quarto, ^{
+        __strong typeof(fraco) forte = fraco;
+        if (!forte) return;
+        forte.capaPassouOMeio = YES;
+        [CATransaction begin];
+        [CATransaction setDisableActions:YES];
+        face.contents = ZPConteudoDaCamada(forte.coverArtView.image, escala);   // a mais recente
+        [CATransaction commit];
+        ZPRodarCamada(face, -M_PI_2, 0, kCAMediaTimingFunctionEaseOut, quarto, ^{
+            __strong typeof(fraco) forte2 = fraco;
+            forte2.coverArtView.hidden = NO;
+            [palco removeFromSuperview];
+            if (forte2.capaGiratoria == palco) forte2.capaGiratoria = nil;
+        });
+    });
+}
+
 - (void)procurarCapaDoMusicaNoCatalogo:(NSString *)artista album:(NSString *)album
                                 titulo:(NSString *)titulo duracao:(double)duracao faixa:(NSString *)chave {
     if (album.length == 0) return;
@@ -13670,7 +13790,7 @@ static BOOL ZPEDoCatalogo(NSDictionary *m) {
         NSImage *capa = dados ? [[NSImage alloc] initWithData:dados] : nil;
         __strong typeof(fraco) forte = fraco;
         if (capa.size.width > 0 && forte.aMostrarOMusica && [forte.musicaFaixaMostrada isEqualToString:chave]) {
-            forte.coverArtView.image = capa;
+            [forte mostrarCapa:capa doAlbum:album];
             [forte actualizarAPaginaDoMusica];
         }
     }];
