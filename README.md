@@ -875,16 +875,18 @@ O `start recording` é o ⏺, e por isso a gravação feita assim tem tudo o que
 
 ```
 tell application "tocaTintas" to start recording
-tell application "Music" to play (first track of playlist "Library" ¬
+tell application "Music" to play (first track of library playlist 1 ¬
     whose album is "Belly Up" and track number is 1)
 ```
+
+A biblioteca é a `library playlist 1`, e não a `playlist "Library"`: o nome dela muda com a língua do sistema e, num Mac em português, é «Biblioteca».
 
 Para gravar vários álbuns de seguida, espera-se que a propriedade `recording` volte a `false` antes de passar ao seguinte:
 
 ```
 repeat with nome in {"Álbum A", "Álbum B"}
     tell application "tocaTintas" to start recording
-    tell application "Music" to play (first track of playlist "Library" ¬
+    tell application "Music" to play (first track of library playlist 1 ¬
         whose album is (nome as text) and track number is 1)
     delay 5
     repeat while (recording of application "tocaTintas")

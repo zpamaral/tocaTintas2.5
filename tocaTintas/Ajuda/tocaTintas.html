@@ -612,12 +612,13 @@ osascript -e 'tell application "tocaTintas" to start recording'</code></pre>
 <h3>Gravar um álbum por AppleScript</h3>
 <p>O <code>start recording</code> é o ⏺, e por isso a gravação feita assim tem tudo o que a do botão tem: a frequência acertada pelo Música, as marcas na TOC, a paragem no fim do álbum e o processamento automático. A ordem conta: primeiro grava-se, depois toca-se. O álbum da gravação é o da faixa que o Música começa a tocar antes de entrar som no ficheiro.</p>
 <pre><code>tell application "tocaTintas" to start recording
-tell application "Music" to play (first track of playlist "Library" ¬
+tell application "Music" to play (first track of library playlist 1 ¬
     whose album is "Belly Up" and track number is 1)</code></pre>
+<p>A biblioteca é a <code>library playlist 1</code>, e não a <code>playlist "Library"</code>: o nome dela muda com a língua do sistema e, num Mac em português, é «Biblioteca».</p>
 <p>Para gravar vários álbuns de seguida, espera-se que a propriedade <code>recording</code> volte a <code>false</code> antes de passar ao seguinte:</p>
 <pre><code>repeat with nome in {"Álbum A", "Álbum B"}
     tell application "tocaTintas" to start recording
-    tell application "Music" to play (first track of playlist "Library" ¬
+    tell application "Music" to play (first track of library playlist 1 ¬
         whose album is (nome as text) and track number is 1)
     delay 5
     repeat while (recording of application "tocaTintas")
