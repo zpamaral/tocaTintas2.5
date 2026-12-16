@@ -511,6 +511,11 @@ static dispatch_queue_t ZPFilaDaPaginaATocar(void);
 @property (copy, nonatomic) NSString *faixaMarcadaNaTOC;   // o «pid» de ZPMusicNowPlaying
 @property (strong, nonatomic) NSMutableSet<NSString *> *albunsComCapa;   // os da gravação em curso
 @property (assign, nonatomic) BOOL aindaNaPrimeiraFaixa;
+// O recomeço automático pela grelha (ver -estadoDaGrelhaMudou:): quantos já
+// houve nesta gravação, e a geração que cancela um recomeço pendente quando a
+// gravação pára ou recomeça por outro motivo.
+@property (assign, nonatomic) NSUInteger recomecosPelaGrelha;
+@property (assign, nonatomic) NSUInteger geracaoDoRecomeco;
 // O estado da grelha da gravação em curso, que dá a cor ao ⏺.
 @property (assign, nonatomic) ZPEstadoDaGrelha estadoDaGrelha;
 // O álbum que se está a gravar, para parar no fim dele (ver
@@ -2312,6 +2317,7 @@ static AudioObjectID ZPColunasIntegradas(void) {
     if (!self.isRecording) { [self.refinarTask terminate]; [self.associarTask terminate]; }
     if (self.isRecording) {
         // Stop recording
+        self.geracaoDoRecomeco += 1;
         [self deixarDeVigiarOMusica];
         [self.audioCapture stopCapturingAudio];
         #ifdef DEBUG
@@ -2334,6 +2340,9 @@ static AudioObjectID ZPColunasIntegradas(void) {
         }
         self.faixaDaGravacao = nil;
         self.aindaNaPrimeiraFaixa = YES;
+        self.recomecosPelaGrelha = 0;
+        self.geracaoDoRecomeco += 1;
+        self.audioCapture.adiarAvisoDaGrelha = peloLoopback;
         // Start recording. Se não arrancar, o porquê chega pelo aviso da
         // captura, e o botão fica apagado.
         self.estadoDaGrelha = ZPEstadoDaGrelhaBitExacta;
@@ -2674,6 +2683,13 @@ static const NSUInteger ZPTentativasDaFrequencia = 20;   // × 0,5 s
 
     [self.audioCapture abandonCapturingAudio];
     [self acertarFrequenciaDoLoopbackPara:doMusica];
+    [self recomecarACapturaNoPrincipioDaFaixa];
+}
+
+// Depois de -abandonCapturingAudio: ficheiro novo, e o Música outra vez no
+// princípio da faixa. Serve a mudança de frequência e o recomeço pela grelha.
+- (void)recomecarACapturaNoPrincipioDaFaixa {
+    self.geracaoDoRecomeco += 1;
     self.estadoDaGrelha = ZPEstadoDaGrelhaBitExacta;
     self.isRecording = [self.audioCapture startCapturingAudio];
     [self updateRecordButtonAppearance:self.isRecording];
@@ -10639,9 +10655,49 @@ static const NSTimeInterval kCavaEsperaAteApagar = 0.2;
     ZPPintaBotaoDeTransporte(self.recordButton, cor);
 }
 
+// Uma faixa do catálogo que o Música ainda não tem começa por um fluxo
+// comprimido, até chegar a sem perdas: medido a 2026-12-16 («Ramblin’», do
+// Ornette Coleman), 98 % das amostras fora da grelha, com o mesmo ganho e sem
+// desfasamento nenhum, e uma diferença a −35 dB a subir para os agudos (ruído de
+// codificador, não reamostragem). À segunda tentativa saía bit-exacta. Por isso,
+// ainda na primeira faixa, a grelha mal recomeça a gravação e põe o Música no
+// princípio dela, sem aviso. Espera uns segundos antes, para a sem perdas
+// chegar entretanto, e desiste à terceira: aí a causa é outra (volume,
+// equalizador, Sound Check…) e vem o aviso de sempre.
+static const NSUInteger ZPRecomecosPelaGrelha = 3;
+static const NSTimeInterval ZPEsperaDoRecomecoPelaGrelha = 4.0;
+
 - (void)estadoDaGrelhaMudou:(NSNotification *)nota {
     self.estadoDaGrelha = [nota.userInfo[@"estado"] integerValue];
     [self updateRecordButtonAppearance:self.isRecording];
+    if (self.estadoDaGrelha != ZPEstadoDaGrelhaMal || !self.isRecording
+        || !self.audioCapture.adiarAvisoDaGrelha) return;
+
+    if (!self.observadorDoMusica || !self.aindaNaPrimeiraFaixa
+        || self.recomecosPelaGrelha >= ZPRecomecosPelaGrelha) {
+        ZPRegistarFrequencia([NSString stringWithFormat:@"gravar: fora da grelha a %.0f Hz; sem recomeço (%lu já feitos%@)",
+                              ZPLoopbackSampleRate(), (unsigned long)self.recomecosPelaGrelha,
+                              self.aindaNaPrimeiraFaixa ? @"" : @", já depois da primeira faixa"]);
+        [self.audioCapture avisarQueAGrelhaEstaMal];
+        return;
+    }
+    self.recomecosPelaGrelha += 1;
+    NSUInteger geracao = self.geracaoDoRecomeco;
+    __weak typeof(self) fraco = self;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(ZPEsperaDoRecomecoPelaGrelha * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), ^{
+        __strong typeof(fraco) forte = fraco;
+        if (!forte || !forte.isRecording || geracao != forte.geracaoDoRecomeco) return;
+        if (!forte.aindaNaPrimeiraFaixa) {
+            ZPRegistarFrequencia(@"gravar: fora da grelha, mas a primeira faixa já acabou; sem recomeço");
+            [forte.audioCapture avisarQueAGrelhaEstaMal];
+            return;
+        }
+        ZPRegistarFrequencia([NSString stringWithFormat:@"gravar: fora da grelha na primeira faixa; recomeço %lu de %lu",
+                              (unsigned long)forte.recomecosPelaGrelha, (unsigned long)ZPRecomecosPelaGrelha]);
+        [forte.audioCapture abandonCapturingAudio];
+        [forte recomecarACapturaNoPrincipioDaFaixa];
+    });
 }
 
 - (void)repeatTracks {

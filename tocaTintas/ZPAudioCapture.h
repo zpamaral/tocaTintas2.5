@@ -115,6 +115,13 @@ extern NSString * const kZPAudioCaptureProcessedNotification;
 // o silêncio de antes de o Música tocar, e recomeçar não perde nada.
 @property (atomic, readonly) BOOL gravouSom;
 
+// Com isto, a grelha mal (laranja) não dá o aviso «A gravação não é bit-exacta»:
+// só o estado, e quem a pôs decide se recomeça ou avisa (-avisarQueAGrelhaEstaMal).
+// O recomeço automático da primeira faixa (ver -estadoDaGrelhaMudou: no
+// ZPPrincipal). Não se apaga ao recomeçar.
+@property (atomic) BOOL adiarAvisoDaGrelha;
+- (void)avisarQueAGrelhaEstaMal;
+
 // Junta ao rascunho da TOC da gravação a ficha de uma faixa do Música, tal como
 // ZPMusicNowPlaying a dá, com a trama do ficheiro em que chegou e o início que
 // daí se tira (trama − posição × frequência). Vai, com os silêncios digitais da

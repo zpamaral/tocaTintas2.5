@@ -786,7 +786,8 @@ Para gravar pelo BlackHole, carrega-se no ⏺ e depois toca-se o álbum no Músi
 1. ao carregar no ⏺, se o Música já tiver uma faixa escolhida, o tocaTintas põe o BlackHole à frequência dela;
 2. quando o Música começa a tocar uma faixa a outra frequência e ainda não entrou som nenhum na gravação, o tocaTintas recomeça tudo à frequência certa. Pára a ponte dos auriculares, muda o BlackHole, relança a ponte, recomeça a gravação num ficheiro limpo e volta a faixa ao início. Não se perde nada, porque o Música leva uns segundos a ter som depois de começar a tocar, e o que havia no ficheiro era esse silêncio. O Música não é posto em pausa, e isso é de propósito: ao sair de uma pausa, ele sobe o volume aos poucos durante cerca de 7 s, e essa subida ficaria no início da gravação;
 3. logo depois de uma faixa começar, o Música pode ainda não saber a frequência e responder «missing value». Nesse caso, a gravação começa já, e o tocaTintas volta a perguntar de meio em meio segundo, durante 10 s no máximo. Quando a resposta chega, acerta o BlackHole e recomeça a faixa, desde que o som gravado seja ainda só o da primeira faixa;
-4. com som já gravado, a frequência não muda a meio, porque um WAV só tem uma. Num álbum com faixas a frequências diferentes, que é raro, o aviso da grelha diz qual saiu reamostrada.
+4. uma faixa do catálogo que o Música ainda não tem começa a tocar por um fluxo comprimido, até chegar a versão sem perdas, e esse som não é bit-exacto. Por isso, se o ⏺ fica laranja ainda na primeira faixa, o tocaTintas espera 4 s, para dar tempo à versão sem perdas, e recomeça a gravação num ficheiro limpo, com a faixa no início. Faz isto até três vezes; se continuar fora da grelha, a causa é outra e aparece o aviso. Depois da primeira faixa nunca recomeça;
+5. com som já gravado, a frequência não muda a meio, porque um WAV só tem uma. Num álbum com faixas a frequências diferentes, que é raro, o aviso da grelha diz qual saiu reamostrada.
 
 Cada mudança de frequência, e cada desistência, fica registada em `frequencia.log`. Sem isso, uma gravação à frequência errada não deixaria rasto do motivo.
 
@@ -808,7 +809,7 @@ O tocaTintas verifica-o enquanto grava, em janelas de um segundo de som. O silê
 
 - **vermelho**: bit a bit, sem nenhuma amostra fora da grelha até agora;
 - **amarelo**: houve algumas amostras fora da grelha, esteve mal e já não está, ou perdeu-se som pelo caminho (o tocaTintas esteve parado, por exemplo suspenso por um depurador, e o que o BlackHole entregou nesse tempo não chegou ao ficheiro). Não volta a vermelho, porque há um pedaço do ficheiro que não é o master, e isso não se desfaz;
-- **laranja**: está mal agora, com mais de metade da última janela fora da grelha de 24 bits. Da primeira vez que isto acontece aparece também um aviso com as causas habituais.
+- **laranja**: está mal agora, com mais de metade da última janela fora da grelha de 24 bits. Da primeira vez que isto acontece aparece também um aviso com as causas habituais, salvo na primeira faixa, que primeiro se recomeça.
 
 O Música aplica uma rampa de cerca de 25 ms ao começar a tocar e ao saltar de faixa. Essas rampas saem sempre fora da grelha, mas ficam encostadas a silêncio digital (a de entrada depois dele, a de saída antes) e caem fora da música. Por isso, até 50 ms de cada lado de um silêncio, não contam. O registo diz ainda se a gravação é de 16 ou de 24 bits.
 
@@ -827,7 +828,7 @@ A gravação pela fonte «A aplicação Música» não tem marcas de faixa, por 
 ### Avisos durante a gravação
 
 - **A gravação vai sair em silêncio.** A saída do sistema não é o BlackHole. A gravação continua.
-- **A gravação não é bit-exacta.** As amostras saíram da grelha, porque o volume do Música está abaixo do máximo, há um efeito ligado ou a frequência está errada. O aviso aparece uma vez por gravação, quando o ⏺ fica laranja pela primeira vez. A partir daí, é a cor do botão que diz se continua mal. A gravação continua, mas vale a pena pará-la, corrigir o problema e recomeçar.
+- **A gravação não é bit-exacta.** As amostras saíram da grelha, porque o volume do Música está abaixo do máximo, há um efeito ligado ou a frequência está errada. O aviso aparece uma vez por gravação, quando o ⏺ fica laranja pela primeira vez; na primeira faixa, só depois de três recomeços automáticos. A partir daí, é a cor do botão que diz se continua mal. A gravação continua, mas vale a pena pará-la, corrigir o problema e recomeçar.
 - **Não foi possível mudar a frequência do BlackHole.** O BlackHole não aceita a frequência do master, ou recusou a mudança. Pode mudar-se à mão na Configuração de Áudio MIDI.
 - **O Música não está a tocar.** Só na fonte «A aplicação Música». O Música tem de estar aberto e a tocar antes de se carregar no ⏺.
 - **Isto não é o Dolby Atmos binaural.** Para uma saída que não sejam os AirPods, o Música entrega a mistura estéreo comum. A gravação continua.

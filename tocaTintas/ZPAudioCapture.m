@@ -1350,6 +1350,12 @@ static void ZPPublicarEstadoDaGrelha(ZPEstadoDaGrelha estado) {
     });
 }
 
+- (void)avisarQueAGrelhaEstaMal {
+    ZPAvisar(NSLocalizedString(@"rec_off_grid_title", @"A gravação não é bit-exacta"),
+             [NSString stringWithFormat:NSLocalizedString(@"rec_off_grid_text", @"O som está a ser recalculado (%.1f kHz)"),
+              self.recordSampleRate / 1000.0]);
+}
+
 - (void)vigiarGrelha:(const float *)par tramas:(UInt32)tramas {
     ZPVigiaGrelha *g = &_grelha;
     BOOL haSom = NO;
@@ -1403,9 +1409,7 @@ static void ZPPublicarEstadoDaGrelha(ZPEstadoDaGrelha estado) {
         g->avisado = YES;
         NSLog(@"[Audio Capture] Gravação fora da grelha: %.0f %% das tramas fora dos degraus de 24 bits, a %.0f Hz.",
               100.0 * fracao24, self.recordSampleRate);
-        ZPAvisar(NSLocalizedString(@"rec_off_grid_title", @"A gravação não é bit-exacta"),
-                 [NSString stringWithFormat:NSLocalizedString(@"rec_off_grid_text", @"O som está a ser recalculado (%.1f kHz)"),
-                  self.recordSampleRate / 1000.0]);
+        if (!self.adiarAvisoDaGrelha) [self avisarQueAGrelhaEstaMal];
     } else if (novo == ZPEstadoDaGrelhaBitExacta && !g->registado) {
         g->registado = YES;
         int bits = g->fora16 * 100 < g->tramas ? 16 : 24;
