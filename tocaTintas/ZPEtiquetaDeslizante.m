@@ -28,6 +28,7 @@ SOFTWARE.
 
 #import "ZPEtiquetaDeslizante.h"
 #import <QuartzCore/QuartzCore.h>
+#import <CoreText/CoreText.h>   // kVerticalPositionType, para os superiores
 
 static const CFTimeInterval kPausaInicial = 2.0;   // s parado, cortado, quando o texto aparece
 static const CFTimeInterval kPausaEntrePassagens = 8.0;   // s parado, cortado, entre duas passagens
@@ -423,6 +424,79 @@ static const CGFloat kEsbatimento = 16.0;           // pt de esbatimento em cada
     return NSInsetRect([self.cell drawingRectForBounds:self.bounds], 2, 0);
 }
 
+// Os ordinais que o filtro tipográfico do tocaTintas escreve com letras
+// modificadoras do Unicode («1ˢᵗ», «4ᵗʰ»): estas foram feitas para a fonética e
+// saem finas e encostadas ao algarismo. Na etiqueta voltam a letras normais com
+// os superiores da fonte (a variante «sups» do OpenType), que têm o peso e o
+// espaço certos. Só as que vêm logo a seguir a um algarismo; o stringValue, a
+// dica e quem mais o leia ficam com as modificadoras.
+static NSString *ZPLetraDaModificadora(unichar c) {
+    static NSDictionary<NSNumber *, NSString *> *mapa;
+    static dispatch_once_t uma;
+    dispatch_once(&uma, ^{
+        NSString *modificadoras = @"ᵃᵇᵈᵉᵍʰⁱʲᵏˡᵐⁿᵒᵖʳˢᵗᵘᵛʷˣʸᶻ", *letras = @"abdeghijklmnoprstuvwxyz";
+        NSMutableDictionary *m = [NSMutableDictionary dictionary];
+        for (NSUInteger i = 0; i < letras.length; ++i) {
+            m[@([modificadoras characterAtIndex:i])] = [letras substringWithRange:NSMakeRange(i, 1)];
+        }
+        mapa = m;
+    });
+    return mapa[@(c)];
+}
+
+static NSRegularExpression *ZPOrdinaisModificados(void) {
+    static NSRegularExpression *expressao;
+    static dispatch_once_t uma;
+    dispatch_once(&uma, ^{
+        // A seguir a um algarismo ou a um numeral romano (o «XXᵉ siècle»).
+        expressao = [NSRegularExpression regularExpressionWithPattern:@"(?<=[\\dIVX])[ᵃᵇᵈᵉᵍʰⁱʲᵏˡᵐⁿᵒᵖʳˢᵗᵘᵛʷˣʸᶻ]+" options:0 error:NULL];
+    });
+    return expressao;
+}
+
+BOOL ZPTemOrdinaisModificados(NSString *texto) {
+    return texto.length && [ZPOrdinaisModificados() firstMatchInString:texto options:0 range:NSMakeRange(0, texto.length)] != nil;
+}
+
+void ZPPorSuperiores(NSMutableAttributedString *texto, NSFont *fonte) {
+    NSArray<NSTextCheckingResult *> *achados = [ZPOrdinaisModificados() matchesInString:texto.string options:0
+                                                                                  range:NSMakeRange(0, texto.length)];
+    if (!achados.count) return;
+    NSFontDescriptor *descritor = [fonte.fontDescriptor fontDescriptorByAddingAttributes:@{
+        NSFontFeatureSettingsAttribute: @[@{ NSFontFeatureTypeIdentifierKey: @(kVerticalPositionType),
+                                             NSFontFeatureSelectorIdentifierKey: @(kSuperiorsSelector) }] }];
+    NSFont *superiores = [NSFont fontWithDescriptor:descritor size:fonte.pointSize] ?: fonte;
+    for (NSTextCheckingResult *r in achados) {   // uma letra por modificadora: as posições não mudam
+        for (NSUInteger i = r.range.location; i < NSMaxRange(r.range); ++i) {
+            NSString *letra = ZPLetraDaModificadora([texto.string characterAtIndex:i]);
+            if (letra) [texto replaceCharactersInRange:NSMakeRange(i, 1) withString:letra];
+        }
+        [texto addAttribute:NSFontAttributeName value:superiores range:r.range];
+    }
+}
+
+NSString *ZPHTMLComSuperiores(NSString *texto) {
+    NSMutableString *html = [NSMutableString string];
+    NSUInteger feito = 0;
+    void (^escapar)(NSString *) = ^(NSString *bocado) {
+        NSString *t = [bocado stringByReplacingOccurrencesOfString:@"&" withString:@"&amp;"];
+        t = [t stringByReplacingOccurrencesOfString:@"<" withString:@"&lt;"];
+        [html appendString:[t stringByReplacingOccurrencesOfString:@">" withString:@"&gt;"]];
+    };
+    for (NSTextCheckingResult *r in [ZPOrdinaisModificados() matchesInString:texto ?: @"" options:0
+                                                                       range:NSMakeRange(0, texto.length)]) {
+        escapar([texto substringWithRange:NSMakeRange(feito, r.range.location - feito)]);
+        [html appendString:@"<sup>"];
+        for (NSUInteger i = r.range.location; i < NSMaxRange(r.range); ++i) {
+            [html appendString:ZPLetraDaModificadora([texto characterAtIndex:i]) ?: @""];
+        }
+        [html appendString:@"</sup>"];
+        feito = NSMaxRange(r.range);
+    }
+    escapar([texto ?: @"" substringFromIndex:feito]);
+    return html;
+}
+
 - (NSAttributedString *)textoParaDesenhar {
     NSMutableParagraphStyle *paragrafo = [[NSMutableParagraphStyle alloc] init];
     paragrafo.lineBreakMode = NSLineBreakByClipping;
@@ -430,7 +504,8 @@ static const CGFloat kEsbatimento = 16.0;           // pt de esbatimento em cada
     NSColor *cor = self.textColor ?: NSColor.labelColor;
     NSDictionary *atributos = @{ NSFontAttributeName: fonte, NSForegroundColorAttributeName: cor,
                                  NSParagraphStyleAttributeName: paragrafo };
-    NSAttributedString *texto = [[NSAttributedString alloc] initWithString:self.stringValue ?: @"" attributes:atributos];
+    NSMutableAttributedString *texto = [[NSMutableAttributedString alloc] initWithString:self.stringValue ?: @"" attributes:atributos];
+    ZPPorSuperiores(texto, fonte);
     NSImage *simbolo = self.simboloInicial.length && texto.length
         ? [NSImage imageWithSystemSymbolName:self.simboloInicial accessibilityDescription:nil] : nil;
     if (!simbolo) return texto;
@@ -451,12 +526,13 @@ static const CGFloat kEsbatimento = 16.0;           // pt de esbatimento em cada
 
 // Em passagem o texto está na fita; a etiqueta só desenha o fundo, se o tiver.
 - (void)drawRect:(NSRect)sujo {
-    if (!self.emPassagem && self.simboloInicial.length && self.stringValue.length) {
-        // A célula só sabe do texto: com símbolo, desenha-se aqui o mesmo que
-        // vai para a fita, e no mesmo sítio.
+    if (!self.emPassagem && self.stringValue.length
+        && (self.simboloInicial.length || ZPTemOrdinaisModificados(self.stringValue))) {
+        // A célula só sabe do texto: com símbolo ou com superiores, desenha-se
+        // aqui o mesmo que vai para a fita, e no mesmo sítio.
         if (self.drawsBackground && self.backgroundColor) {
             [self.backgroundColor setFill];
-            NSRectFill(sujo);
+            NSRectFill(NSIntersectionRect(sujo, self.bounds));   // o sujo pode passar dos limites
         }
         // Parada, corta-se a meio com «…», como as outras (o símbolo fica à
         // cabeça); a fita é que leva o texto inteiro.
@@ -474,7 +550,7 @@ static const CGFloat kEsbatimento = 16.0;           // pt de esbatimento em cada
         [super drawRect:sujo];
     } else if (self.drawsBackground && self.backgroundColor) {
         [self.backgroundColor setFill];
-        NSRectFill(sujo);
+        NSRectFill(NSIntersectionRect(sujo, self.bounds));   // o sujo pode passar dos limites
     }
 }
 

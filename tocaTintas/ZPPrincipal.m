@@ -1567,17 +1567,39 @@ CoreAudioPlaybackState playbackState;
                                       range:NSMakeRange(0, mutableOutput.length)
                                       withTemplate:@"$1\""] mutableCopy];
 
-    // Apply superscript for specific ordinals
-    mutableOutput = [[mutableOutput stringByReplacingOccurrencesOfString:@"1st" withString:@"1ˢᵗ"] mutableCopy];
-    mutableOutput = [[mutableOutput stringByReplacingOccurrencesOfString:@"2nd" withString:@"2ⁿᵈ"] mutableCopy];
-    mutableOutput = [[mutableOutput stringByReplacingOccurrencesOfString:@"3rd" withString:@"3ʳᵈ"] mutableCopy];
-
-    // Apply superscript for "th" only if preceded by any digit
-    NSRegularExpression *thOrdinalRegex = [NSRegularExpression regularExpressionWithPattern:@"(?<=\\d)th\\b" options:0 error:nil];
-    mutableOutput = [[thOrdinalRegex stringByReplacingMatchesInString:mutableOutput
-                                     options:0
-                                     range:NSMakeRange(0, mutableOutput.length)
-                                     withTemplate:@"ᵗʰ"] mutableCopy];
+    // Ordinais em expoente, só logo a seguir a um algarismo e no fim da
+    // palavra: «21st», «4th», mas não «3rdEyeGirl» (antes trocava-se «1st»,
+    // «2nd» e «3rd» em qualquer sítio). Também os franceses: «1er», «1re»,
+    // «2e», «2nde», «3es», e, depois de um numeral romano, os de «XXe siècle»,
+    // «IIIe République», etc. — só antes destas palavras e só com I, V e X,
+    // para não apanhar «Ce siècle». O «3ème» fica: não há è em expoente, e não é a forma correcta.
+    // Escrevem-se com as letras modificadoras do Unicode, porque este texto vai
+    // também para onde só há texto simples; nas etiquetas, na «A seguir» e na
+    // página «a tocar» desenham-se com os superiores da fonte (ver
+    // ZPEtiquetaDeslizante.h).
+    static NSRegularExpression *ordinais, *romanos;
+    static NSDictionary<NSString *, NSString *> *modificadoras;
+    static dispatch_once_t umaVez;
+    dispatch_once(&umaVez, ^{
+        ordinais = [NSRegularExpression regularExpressionWithPattern:
+                    @"(?<=\\d)(st|nd|rd|th|ers|res|er|re|ndes|nde|es|e)\\b" options:0 error:nil];
+        // Só I, V e X: os séculos vão até ao XXI, e com C e L apanhava-se «Ce siècle».
+        romanos = [NSRegularExpression regularExpressionWithPattern:
+                   @"(?<=\\b[IVX]{1,5})(er|re|e)(?=\\s+(siècles?|millénaire|République|Empire|arrondissement)\\b)"
+                                                            options:0 error:nil];
+        modificadoras = @{ @"s": @"ˢ", @"t": @"ᵗ", @"n": @"ⁿ", @"d": @"ᵈ", @"r": @"ʳ", @"h": @"ʰ", @"e": @"ᵉ" };
+    });
+    for (NSRegularExpression *expressao in @[ordinais, romanos]) {
+        for (NSTextCheckingResult *r in [[expressao matchesInString:mutableOutput options:0
+                                                              range:NSMakeRange(0, mutableOutput.length)] reverseObjectEnumerator]) {
+            NSString *letras = [mutableOutput substringWithRange:r.range];
+            NSMutableString *emExpoente = [NSMutableString string];
+            for (NSUInteger i = 0; i < letras.length; ++i) {
+                [emExpoente appendString:modificadoras[[letras substringWithRange:NSMakeRange(i, 1)]] ?: @""];
+            }
+            [mutableOutput replaceCharactersInRange:r.range withString:emExpoente];
+        }
+    }
 
     return [mutableOutput copy];
 }
@@ -9738,6 +9760,15 @@ static BOOL ZPEscreverCapaDaPagina(CGImageRef origem, NSString *destino) {
     return NO;
 }
 
+// Um nome dentro de um atributo HTML (os «og:» do cabeçalho): escapado, aspas
+// incluídas. Os ordinais ficam com as letras modificadoras, que aí não há <sup>.
+static NSString *ZPAtributoHTML(NSString *texto) {
+    NSString *t = [texto ?: @"" stringByReplacingOccurrencesOfString:@"&" withString:@"&amp;"];
+    t = [t stringByReplacingOccurrencesOfString:@"<" withString:@"&lt;"];
+    t = [t stringByReplacingOccurrencesOfString:@">" withString:@"&gt;"];
+    return [t stringByReplacingOccurrencesOfString:@"\"" withString:@"&quot;"];
+}
+
 - (void)generateNowPlayingPage {
     // Get the data from the UI elements
     // Declare variables to hold UI data
@@ -9817,9 +9848,10 @@ static BOOL ZPEscreverCapaDaPagina(CGImageRef origem, NSString *destino) {
 
     if (songTitle.length > 0 && artistName.length > 0 && albumName.length > 0) {
         [htmlContent appendFormat:
-         @"    <meta property=\"og:title\" content=\"Now Playing: %@\">\n", songTitle];
+         @"    <meta property=\"og:title\" content=\"Now Playing: %@\">\n", ZPAtributoHTML(songTitle)];
         [htmlContent appendFormat:
-         @"    <meta property=\"og:description\" content=\"Enjoy the latest track by %@ from the album %@.\">\n", artistName, albumName];
+         @"    <meta property=\"og:description\" content=\"Enjoy the latest track by %@ from the album %@.\">\n",
+         ZPAtributoHTML(artistName), ZPAtributoHTML(albumName)];
     } else {
         [htmlContent appendString:
          @"    <meta property=\"og:title\" content=\"Now Playing\">\n"];
@@ -9866,6 +9898,15 @@ static BOOL ZPEscreverCapaDaPagina(CGImageRef origem, NSString *destino) {
     @"            font-size: 14px;\n"
     @"            line-height: 1.2;\n"
     @"        }\n"
+    // Os ordinais («1ˢᵗ», «XXᵉ siècle») vêm em <sup>: com os superiores da
+    // fonte onde o navegador os souber usar, e senão como <sup> normal.
+    @"        @supports (font-variant-position: super) {\n"
+    @"            sup {\n"
+    @"                font-variant-position: super;\n"
+    @"                vertical-align: baseline;\n"
+    @"                font-size: inherit;\n"
+    @"            }\n"
+    @"        }\n"
     @"        .play-count {\n"
     @"            margin: 5px;\n"
     @"            font-size: 11px;\n"
@@ -9885,13 +9926,13 @@ static BOOL ZPEscreverCapaDaPagina(CGImageRef origem, NSString *destino) {
     @"    <div class=\"info\">\n"];
 
     if (artistName.length > 0) {
-        [htmlContent appendFormat:@"<!-- ARTIST -->\n<h1>%@</h1>\n", artistName];
+        [htmlContent appendFormat:@"<!-- ARTIST -->\n<h1>%@</h1>\n", ZPHTMLComSuperiores(artistName)];
     }
     if (albumName.length > 0) {
-        [htmlContent appendFormat:@"<!-- ALBUM -->\n<h2>%@</h2>\n", albumName];
+        [htmlContent appendFormat:@"<!-- ALBUM -->\n<h2>%@</h2>\n", ZPHTMLComSuperiores(albumName)];
     }
     if (songTitle.length > 0) {
-        [htmlContent appendFormat:@"<!-- SONG -->\n<h3>%@</h3>\n", songTitle];
+        [htmlContent appendFormat:@"<!-- SONG -->\n<h3>%@</h3>\n", ZPHTMLComSuperiores(songTitle)];
     }
     if (contagemDoMusica.length > 0) {
         [htmlContent appendFormat:@"<p class=\"play-count\">%@</p>\n", contagemDoMusica];

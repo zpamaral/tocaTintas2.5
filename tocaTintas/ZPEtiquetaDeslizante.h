@@ -44,6 +44,17 @@ NS_ASSUME_NONNULL_BEGIN
 /// completo fica na dica.
 ///
 /// Basta escrever-lhe stringValue, como a um NSTextField.
+/// Os ordinais que o filtro tipográfico escreve com letras modificadoras do
+/// Unicode («1ˢᵗ», «2ᵉ», «XXᵉ siècle»): há-os no texto?
+BOOL ZPTemOrdinaisModificados(NSString *texto);
+
+/// Troca, no texto, essas letras por letras normais com os superiores da fonte
+/// (a variante «sups» do OpenType). O comprimento não muda.
+void ZPPorSuperiores(NSMutableAttributedString *texto, NSFont *fonte);
+
+/// O texto em HTML, escapado, com esses ordinais em <sup>.
+NSString *ZPHTMLComSuperiores(NSString *texto);
+
 @interface ZPEtiquetaDeslizante : NSTextField
 
 /// Junta estas etiquetas num grupo em que só uma desliza de cada vez, pela

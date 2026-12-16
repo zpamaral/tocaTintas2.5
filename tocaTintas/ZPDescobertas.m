@@ -4,6 +4,7 @@
 //
 
 #import "ZPDescobertas.h"
+#import "ZPEtiquetaDeslizante.h"   // os ordinais com os superiores da fonte
 
 // Os campos de cada linha, como a fonte os dá.
 typedef NS_ENUM(NSUInteger, ZPCampo) { ZPCampoChave, ZPCampoArtista, ZPCampoTitulo, ZPCampoAlbum, ZPCampoMarcada, ZPCampoLugar, ZPCampoQuantos };
@@ -222,9 +223,22 @@ static NSPasteboardType const ZPTipoDaLinha = @"JPSdA.tocaTintas.linha-da-fila";
     // título, como na caixa das músicas; só à vista, para não mexer na ordenação.
     NSString *texto = campos[campo] ?: @"";
     if (campo == ZPCampoTitulo && [campos[ZPCampoChave] hasPrefix:@"musica:"]) texto = [@"♫ " stringByAppendingString:texto];
-    celula.textField.stringValue = texto;
     // Uma faixa desmarcada fica à vista, apagada.
-    celula.textField.textColor = marcada ? NSColor.labelColor : NSColor.tertiaryLabelColor;
+    NSColor *cor = marcada ? NSColor.labelColor : NSColor.tertiaryLabelColor;
+    if (ZPTemOrdinaisModificados(texto)) {
+        // Os ordinais («1ˢᵗ», «XXᵉ siècle») com os superiores da fonte, como
+        // nas etiquetas da janela principal.
+        NSMutableParagraphStyle *paragrafo = [[NSMutableParagraphStyle alloc] init];
+        paragrafo.lineBreakMode = NSLineBreakByTruncatingTail;
+        NSFont *fonte = celula.textField.font ?: [NSFont systemFontOfSize:0];
+        NSMutableAttributedString *comSuperiores = [[NSMutableAttributedString alloc] initWithString:texto attributes:@{
+            NSFontAttributeName: fonte, NSForegroundColorAttributeName: cor, NSParagraphStyleAttributeName: paragrafo }];
+        ZPPorSuperiores(comSuperiores, fonte);
+        celula.textField.attributedStringValue = comSuperiores;
+    } else {
+        celula.textField.stringValue = texto;
+        celula.textField.textColor = cor;
+    }
     celula.toolTip = campos[campo];
     return celula;
 }
