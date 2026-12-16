@@ -13572,6 +13572,11 @@ static BOOL ZPEDoCatalogo(NSDictionary *m) {
     NSDictionary *m = ZPMusicNowPlaying();
     if (self.isRecording && m[@"titulo"]) {
         [self.audioCapture registarPosicaoDoMusica:m demora:NSProcessInfo.processInfo.systemUptime - antes];
+        // A marca da faixa também por aqui, se o aviso «Playing» a falhou: a
+        // faixa 8 do «Uncle Anesthesia» (2026-12-16) ficou no WAV, com
+        // posições, mas sem marca, e o processamento saltou-a. A repetida não
+        // conta (pelo pid), e o início sai da posição, não da hora da marca.
+        if (self.observadorDoMusica) [self marcarFaixaNaTOC:m];
     }
     if ([self acompanharALinhaDoMusica:m]) return;   // a linha da lista acabou: segue a lista
     // Sem resposta não é parado: fica o que está à vista, a barra segue pelo
