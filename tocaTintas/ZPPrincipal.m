@@ -1541,7 +1541,12 @@ CoreAudioPlaybackState playbackState;
     // Replacing single quotes with typographic single quote ’
     NSString *output = [input stringByReplacingOccurrencesOfString:@"'" withString:@"’"];
     
-    // Replacing ... with typographic ellipsis …
+    // Replacing ... with typographic ellipsis …, and also «. . .» (the Apple
+    // catalogue spells «...XYZ», by Moose, «. . . XYZ»): at the start, the
+    // space after it goes too, as on the cover
+    output = [output stringByReplacingOccurrencesOfString:@"^\\. \\. \\. ?" withString:@"…"
+                                                  options:NSRegularExpressionSearch range:NSMakeRange(0, output.length)];
+    output = [output stringByReplacingOccurrencesOfString:@". . ." withString:@"…"];
     output = [output stringByReplacingOccurrencesOfString:@"..." withString:@"…"];
  
     // Replace each pair of quotes with “ and ”

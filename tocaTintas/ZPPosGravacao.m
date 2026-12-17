@@ -1713,11 +1713,22 @@ static NSString *ZPGuardarCapaSolta(NSURL *pasta, NSData *capa) {
     return [NSString stringWithFormat:@" Não consegui escrever albumart_backup/%@.", nome];
 }
 
+// As reticências, «...» ou «. . .» (o catálogo da Apple escreve «. . . XYZ»,
+// dos Moose), passam a «…», como na janela, e à cabeça sem o espaço que a
+// grafia espaçada deixa («…XYZ», como na capa): um nome começado por ponto fica
+// escondido no Finder, e antes tirava-se o primeiro ponto e ficava
+// « . . XYZ», a começar por um espaço. Os pontos que ainda sobrem à cabeça
+// tiram-se, e os espaços que eles deixem também.
 static NSString *ZPNomeDeFicheiro(NSString *s) {
     NSString *n = [[s ?: @"" stringByReplacingOccurrencesOfString:@"/" withString:@"-"]
                    stringByReplacingOccurrencesOfString:@":" withString:@""];
-    n = [n stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]];
-    while ([n hasPrefix:@"."]) n = [n substringFromIndex:1];
+    NSCharacterSet *espacos = [NSCharacterSet whitespaceCharacterSet];
+    n = [n stringByTrimmingCharactersInSet:espacos];
+    n = [n stringByReplacingOccurrencesOfString:@"^\\. \\. \\. ?" withString:@"…"
+                                        options:NSRegularExpressionSearch range:NSMakeRange(0, n.length)];
+    n = [[n stringByReplacingOccurrencesOfString:@". . ." withString:@"…"]
+         stringByReplacingOccurrencesOfString:@"..." withString:@"…"];
+    while ([n hasPrefix:@"."]) n = [[n substringFromIndex:1] stringByTrimmingCharactersInSet:espacos];
     return n.length ? n : @"Sem nome";
 }
 
