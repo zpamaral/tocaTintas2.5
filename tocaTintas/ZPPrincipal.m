@@ -10679,6 +10679,30 @@ static const NSTimeInterval kCavaEsperaAteApagar = 0.2;
 static const NSUInteger ZPRecomecosPelaGrelha = 3;
 static const NSTimeInterval ZPEsperaMaximaPelaGrelha = 60.0;
 
+// O recomeço é o que se faz à mão: parar a gravação, parar a reprodução,
+// iniciar a gravação e iniciar a reprodução. Só saltar para o princípio da
+// faixa («set player position to 0») não servia: a 2026-12-17 a grelha voltava
+// sempre ao fim de 7 s, e o salto trazia o AAC de volta, três vezes seguidas.
+// O ficheiro fora da grelha deita-se fora antes; os ⏺ são os do botão, e a
+// contagem de recomeços sobrevive ao arranque, que a põe a zero.
+- (void)recomecarAGravacaoComoAMao {
+    NSUInteger feitos = self.recomecosPelaGrelha;
+    [self.audioCapture abandonCapturingAudio];
+    [self recordAudio];                      // parar a gravação
+    ZPMusicCommand(@"stop");                 // parar a reprodução
+    NSUInteger geracao = self.geracaoDoRecomeco;
+    __weak typeof(self) fraco = self;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        __strong typeof(fraco) forte = fraco;
+        // Gravação iniciada à mão entretanto: é essa que fica.
+        if (!forte || forte.isRecording || geracao != forte.geracaoDoRecomeco) return;
+        [forte recordAudio];                 // iniciar a gravação
+        if (!forte.isRecording) return;
+        forte.recomecosPelaGrelha = feitos;
+        ZPMusicCommand(@"play");             // iniciar a reprodução
+    });
+}
+
 - (void)estadoDaGrelhaMudou:(NSNotification *)nota {
     self.estadoDaGrelha = [nota.userInfo[@"estado"] integerValue];
     [self updateRecordButtonAppearance:self.isRecording];
@@ -10696,8 +10720,7 @@ static const NSTimeInterval ZPEsperaMaximaPelaGrelha = 60.0;
         self.recomecosPelaGrelha += 1;
         ZPRegistarFrequencia([NSString stringWithFormat:@"gravar: a grelha voltou ao fim de %.0f s; recomeço %lu de %lu",
                               espera, (unsigned long)self.recomecosPelaGrelha, (unsigned long)ZPRecomecosPelaGrelha]);
-        [self.audioCapture abandonCapturingAudio];
-        [self recomecarACapturaNoPrincipioDaFaixa];
+        [self recomecarAGravacaoComoAMao];
         return;
     }
     if (self.estadoDaGrelha != ZPEstadoDaGrelhaMal || self.esperaPelaGrelhaDesde > 0.0) return;
