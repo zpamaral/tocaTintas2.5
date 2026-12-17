@@ -509,6 +509,7 @@ static dispatch_queue_t ZPFilaDaPaginaATocar(void);
 @property (assign, nonatomic) NSUInteger geracaoDaFrequencia;
 @property (copy, nonatomic) NSString *faixaDaGravacao;
 @property (copy, nonatomic) NSString *faixaMarcadaNaTOC;   // o «pid» de ZPMusicNowPlaying
+@property (strong, nonatomic) NSMutableSet<NSString *> *faixasMarcadasNaTOC;   // os «pid» deste ficheiro
 @property (strong, nonatomic) NSMutableSet<NSString *> *albunsComCapa;   // os da gravação em curso
 @property (assign, nonatomic) BOOL aindaNaPrimeiraFaixa;
 // O recomeço automático pela grelha (ver -estadoDaGrelhaMudou:): quantos já
@@ -2361,6 +2362,7 @@ static AudioObjectID ZPColunasIntegradas(void) {
         if (self.isRecording && peloLoopback) {
             // Com o Música já a tocar, não vem aviso «Playing» para esta faixa.
             self.faixaMarcadaNaTOC = nil;
+            self.faixasMarcadasNaTOC = [NSMutableSet set];
             self.albunsComCapa = [NSMutableSet set];
             [self marcarFaixaNaTOC:doMusica];
             [self comecarAVigiarOMusica];
@@ -2588,6 +2590,7 @@ static AudioObjectID ZPColunasIntegradas(void) {
     NSString *pid = [faixa[@"pid"] length] ? faixa[@"pid"] : nil;
     if (pid && [pid isEqualToString:self.faixaMarcadaNaTOC]) return;
     self.faixaMarcadaNaTOC = pid;
+    if (pid) [self.faixasMarcadasNaTOC addObject:pid];
     [self.audioCapture marcarFaixa:faixa];
     // A capa, uma vez por álbum: serve aos FLAC quando o processamento não acha
     // o álbum. Das faixas do catálogo («URL track») o Música dá muitas vezes a
@@ -2702,6 +2705,7 @@ static const NSUInteger ZPTentativasDaFrequencia = 20;   // × 0,5 s
         ZPMusicCommand(@"set player position to 0");
         // Ficheiro novo, TOC nova: a faixa marca-se outra vez, já no princípio.
         self.faixaMarcadaNaTOC = nil;
+        self.faixasMarcadasNaTOC = [NSMutableSet set];
         self.albunsComCapa = [NSMutableSet set];
         [self marcarFaixaNaTOC:ZPMusicNowPlaying()];
     } else {
@@ -13680,7 +13684,18 @@ static BOOL ZPEDoCatalogo(NSDictionary *m) {
         // faixa 8 do «Uncle Anesthesia» (2026-12-16) ficou no WAV, com
         // posições, mas sem marca, e o processamento saltou-a. A repetida não
         // conta (pelo pid), e o início sai da posição, não da hora da marca.
-        if (self.observadorDoMusica) [self marcarFaixaNaTOC:m];
+        //
+        // Mas só uma faixa ainda sem marca neste ficheiro, e no princípio. Na
+        // passagem de faixa o Música chega a responder com a anterior, já no
+        // fim: no «Raise» (2026-12-17), logo depois da marca de «Sandblasted»,
+        // veio «Feel So Real» aos 280,27 s de 280,39; como não era a última
+        // marcada, marcou-se outra vez, e a pergunta seguinte remarcou
+        // «Sandblasted» aos 4,9 s. O processamento cortou uma faixa vazia e
+        // partiu o encadeamento.
+        if (self.observadorDoMusica && [m[@"posicao"] doubleValue] < 30.0
+            && !([m[@"pid"] length] && [self.faixasMarcadasNaTOC containsObject:m[@"pid"]])) {
+            [self marcarFaixaNaTOC:m];
+        }
     }
     if ([self acompanharALinhaDoMusica:m]) return;   // a linha da lista acabou: segue a lista
     // Sem resposta não é parado: fica o que está à vista, a barra segue pelo
