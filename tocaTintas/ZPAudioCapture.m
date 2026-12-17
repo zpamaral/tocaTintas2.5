@@ -136,6 +136,52 @@ static AudioObjectPropertyAddress ZPEnderecoDaFrequencia(void) {
     };
 }
 
+// O volume e o «mute» do BlackHole estão no elemento principal; se um dia
+// estiverem só por canal, vale o canal 1.
+static BOOL ZPEnderecoDoVolumeDoLoopback(AudioDeviceID dispositivo, AudioObjectPropertySelector seletor,
+                                         AudioObjectPropertyAddress *endereco) {
+    *endereco = (AudioObjectPropertyAddress){ seletor, kAudioDevicePropertyScopeOutput, kAudioObjectPropertyElementMain };
+    if (AudioObjectHasProperty(dispositivo, endereco)) return YES;
+    endereco->mElement = 1;
+    return AudioObjectHasProperty(dispositivo, endereco);
+}
+
+BOOL ZPLoopbackVolumeDB(Float32 *dB) {
+    AudioDeviceID dispositivo = ZPLoopbackAudioDevice();
+    AudioObjectPropertyAddress endereco;
+    if (dispositivo == kAudioObjectUnknown
+        || !ZPEnderecoDoVolumeDoLoopback(dispositivo, kAudioDevicePropertyVolumeDecibels, &endereco)) return NO;
+    UInt32 tamanho = sizeof(*dB);
+    return AudioObjectGetPropertyData(dispositivo, &endereco, 0, NULL, &tamanho, dB) == noErr;
+}
+
+BOOL ZPSetLoopbackVolumeDB(Float32 dB) {
+    AudioDeviceID dispositivo = ZPLoopbackAudioDevice();
+    AudioObjectPropertyAddress endereco;
+    if (dispositivo == kAudioObjectUnknown
+        || !ZPEnderecoDoVolumeDoLoopback(dispositivo, kAudioDevicePropertyVolumeDecibels, &endereco)) return NO;
+    if (endereco.mElement != kAudioObjectPropertyElementMain) {
+        // Por canal: todos os do BlackHole, um a um, até deixar de haver.
+        BOOL algum = NO;
+        for (UInt32 canal = 1; canal <= 64; canal++) {
+            endereco.mElement = canal;
+            if (!AudioObjectHasProperty(dispositivo, &endereco)) break;
+            algum |= AudioObjectSetPropertyData(dispositivo, &endereco, 0, NULL, sizeof(dB), &dB) == noErr;
+        }
+        return algum;
+    }
+    return AudioObjectSetPropertyData(dispositivo, &endereco, 0, NULL, sizeof(dB), &dB) == noErr;
+}
+
+BOOL ZPLoopbackMuted(void) {
+    AudioDeviceID dispositivo = ZPLoopbackAudioDevice();
+    AudioObjectPropertyAddress endereco;
+    if (dispositivo == kAudioObjectUnknown
+        || !ZPEnderecoDoVolumeDoLoopback(dispositivo, kAudioDevicePropertyMute, &endereco)) return NO;
+    UInt32 mudo = 0, tamanho = sizeof(mudo);
+    return AudioObjectGetPropertyData(dispositivo, &endereco, 0, NULL, &tamanho, &mudo) == noErr && mudo != 0;
+}
+
 double ZPLoopbackSampleRate(void) {
     AudioDeviceID dispositivo = ZPLoopbackAudioDevice();
     if (dispositivo == kAudioObjectUnknown) {

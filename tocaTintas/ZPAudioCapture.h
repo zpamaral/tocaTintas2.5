@@ -30,6 +30,16 @@ AudioDeviceID ZPLoopbackAudioDevice(void);
 /// A frequência nominal do BlackHole, em Hz, ou 0 se não houver BlackHole.
 double ZPLoopbackSampleRate(void);
 
+/// O volume do BlackHole (o cursor do Mac, quando ele é a saída), em dB: 0 é o
+/// máximo. Devolve NO se não houver BlackHole ou se ele não o disser.
+BOOL ZPLoopbackVolumeDB(Float32 *dB);
+
+/// Põe o volume do BlackHole neste valor, em dB. Devolve NO se falhar.
+BOOL ZPSetLoopbackVolumeDB(Float32 dB);
+
+/// O BlackHole está sem som («mute»)?
+BOOL ZPLoopbackMuted(void);
+
 /// Põe o BlackHole a esta frequência e espera, até um segundo, que a mudança
 /// pegue. Devolve NO se o dispositivo não a aceitar. Quem a chama tem de parar
 /// antes a ponte do bs2b: o CamillaDSP força o BlackHole para a frequência da

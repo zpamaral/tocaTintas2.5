@@ -80,6 +80,10 @@ static NSString * const kBS2BHeadphonesNameSubstring = @"Auscultadores externos"
 // também depois de a app ir abaixo: no arranque seguinte, se ainda lá estiver,
 // é reposta e apagada.
 static NSString * const kZPFrequenciaAReporKey = @"ZPLoopbackSampleRateToRestore";
+// O volume do BlackHole a repor, em dB, enquanto uma gravação o tem no máximo
+// (ver -passarOVolumeDoBlackHoleParaAPonte). Fica nas preferências para o
+// arranque seguinte o repor, se a app for abaixo a meio de uma gravação.
+static NSString * const kZPVolumeDoBlackHoleAReporKey = @"ZPLoopbackVolumeToRestore";
 
 // Uma linha, com a data, em ~/Library/Application Support/tocaTintas/frequencia.log
 // por cada mudança de frequência do BlackHole que o tocaTintas faz ou tenta.
@@ -526,6 +530,12 @@ static dispatch_queue_t ZPFilaDaPaginaATocar(void);
 @property (assign, nonatomic) NSInteger volumeDoMusicaARepor;
 @property (assign, nonatomic) BOOL equalizadorDoMusicaARepor;
 @property (assign, nonatomic) BOOL recomecoPelaGrelhaEmCurso;
+// O que o cursor do BlackHole atenuava, passado para a ponte enquanto se grava
+// (dB, <= 0; 0: nada), e a vigilância do cursor durante a gravação.
+@property (assign, nonatomic) double atenuacaoNaPonte;
+@property (copy, nonatomic) AudioObjectPropertyListenerBlock vigiaDoVolumeDoBlackHole;
+@property (assign, nonatomic) AudioDeviceID blackHoleVigiado;
+@property (assign, nonatomic) NSUInteger geracaoDoVolumeDoBlackHole;
 // O estado da grelha da gravação em curso, que dá a cor ao ⏺.
 @property (assign, nonatomic) ZPEstadoDaGrelha estadoDaGrelha;
 // O álbum que se está a gravar, para parar no fim dele (ver
@@ -604,6 +614,7 @@ static dispatch_queue_t ZPFilaDaPaginaATocar(void);
 @property (copy,   nonatomic) NSString *bs2bRunningProfile;
 @property (copy,   nonatomic) NSString *bs2bRunningEq;
 @property (assign, nonatomic) BOOL bs2bRunningProcessing;
+@property (assign, nonatomic) double bs2bRunningVolume;   // dB do --volume (0: sem ele)
 // Guarda contra reentrância: ver a nota em -stopBs2bIfRunning.
 @property (assign, nonatomic) BOOL bs2bAplicando;
 - (void)updateBs2bToggleButtonAppearance;
@@ -1783,6 +1794,7 @@ CoreAudioPlaybackState playbackState;
     // Uma gravação que mudou a frequência do BlackHole e não chegou ao fim (a
     // app foi abaixo, ou o Xcode parou-a): repõe-se agora.
     [self reporFrequenciaDoLoopbackRelancandoAPonte:YES];
+    [self reporVolumeDoBlackHoleDeixadoPorUmaGravacao];
 
     // Com o tocaTintas parado, a janela mostra o que o Música estiver a tocar.
     [self comecarAMostrarOMusica];
@@ -2336,7 +2348,10 @@ static AudioObjectID ZPColunasIntegradas(void) {
         #endif
         self.isRecording = NO;
         [self reporFrequenciaDoLoopbackRelancandoAPonte:YES];
-        if (!self.recomecoPelaGrelhaEmCurso) [self reporOSomDoMusica];
+        if (!self.recomecoPelaGrelhaEmCurso) {
+            [self reporOSomDoMusica];
+            [self reporOVolumeDoBlackHoleRelancandoAPonte:YES];
+        }
     } else {
         // Pelo BlackHole, a frequência acerta-se pela do Música: já agora, se
         // houver faixa escolhida, e depois a cada faixa que comece a tocar.
@@ -2350,6 +2365,7 @@ static AudioObjectID ZPColunasIntegradas(void) {
         if (peloLoopback) {
             [self acertarFrequenciaDoLoopbackPara:frequenciaDoMusica];
             [self porOMusicaNoMaximoParaGravar];
+            [self passarOVolumeDoBlackHoleParaAPonte];
         }
         self.faixaDaGravacao = nil;
         self.aindaNaPrimeiraFaixa = YES;
@@ -2379,6 +2395,7 @@ static AudioObjectID ZPColunasIntegradas(void) {
         } else if (!self.isRecording) {
             [self reporFrequenciaDoLoopbackRelancandoAPonte:YES];
             [self reporOSomDoMusica];
+            [self reporOVolumeDoBlackHoleRelancandoAPonte:YES];
         }
     }
     [self updateRecordButtonAppearance:self.isRecording];
@@ -2423,6 +2440,100 @@ static AudioObjectID ZPColunasIntegradas(void) {
         if (ZPMusicCommand(@"set EQ enabled to true")) ZPRegistarFrequencia(@"gravar: equalizador do Música religado");
         self.equalizadorDoMusicaARepor = NO;
     }
+}
+
+// O cursor de volume do Mac, com o BlackHole como saída, é o volume do próprio
+// BlackHole, e ele aplica-o antes de o som chegar à captura: a 2026-12-17, a
+// 0,875 do cursor (−8 dB), «Slip and Slide» saiu toda fora da grelha, e o
+// recomeço ficou à espera de uma grelha que nunca voltava. Enquanto se grava,
+// o BlackHole fica a 0 dB e a atenuação passa para o fader da ponte
+// (--volume): ouve-se ao mesmo nível, e a gravação é o master. Primeiro a
+// ponte, depois o BlackHole, e no fim ao contrário: pelo meio, ouve-se por um
+// instante mais baixo, nunca mais alto. O AirPlay compensa o cursor por si
+// (ver ZPAirPlayStreamer) e não dá pela troca.
+//
+// O cursor mexido a meio da gravação atenua outra vez o que se grava (fica
+// amarelo): a vigilância soma a mudança ao fader e volta a pôr o BlackHole a
+// 0 dB. Para cima não há nada a fazer, porque ele já está no máximo. A ponte
+// só aceita até −60 dB; o BlackHole desce até −64.
+- (void)passarOVolumeDoBlackHoleParaAPonte {
+    if (ZPLoopbackMuted()) {
+        ZPRegistarFrequencia(@"gravar: o BlackHole está sem som («mute»); fica");
+    }
+    Float32 dB = 0.0f;
+    if (ZPLoopbackVolumeDB(&dB) && dB < 0.0f) {
+        double antes = self.atenuacaoNaPonte;
+        self.atenuacaoNaPonte = MAX(antes + dB, -60.0);
+        [self applyBs2bConfiguration];
+        if (ZPSetLoopbackVolumeDB(0.0f)) {
+            [[NSUserDefaults standardUserDefaults] setDouble:self.atenuacaoNaPonte forKey:kZPVolumeDoBlackHoleAReporKey];
+            ZPRegistarFrequencia([NSString stringWithFormat:@"gravar: volume do BlackHole a %.2f dB; posto a 0 dB, e a ponte atenua %.2f dB",
+                                  dB, self.atenuacaoNaPonte]);
+        } else {
+            self.atenuacaoNaPonte = antes;
+            [self applyBs2bConfiguration];
+            ZPRegistarFrequencia([NSString stringWithFormat:@"gravar: volume do BlackHole a %.2f dB; não o consegui pôr a 0 dB", dB]);
+        }
+    }
+    [self vigiarOVolumeDoBlackHole];
+}
+
+- (void)vigiarOVolumeDoBlackHole {
+    if (self.vigiaDoVolumeDoBlackHole) return;
+    AudioDeviceID dispositivo = ZPLoopbackAudioDevice();
+    if (dispositivo == kAudioObjectUnknown) return;
+    AudioObjectPropertyAddress endereco = { kAudioDevicePropertyVolumeScalar, kAudioDevicePropertyScopeOutput,
+                                            kAudioObjectPropertyElementWildcard };
+    __weak typeof(self) fraco = self;
+    AudioObjectPropertyListenerBlock bloco = ^(UInt32 n, const AudioObjectPropertyAddress *enderecos) {
+        __strong typeof(fraco) forte = fraco;
+        if (!forte || !forte.isRecording) return;
+        // O cursor arrastado dá uma série de avisos: só o último conta, para
+        // não relançar a ponte a cada um.
+        NSUInteger geracao = ++forte.geracaoDoVolumeDoBlackHole;
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.3 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            if (!fraco.isRecording || geracao != fraco.geracaoDoVolumeDoBlackHole) return;
+            [fraco passarOVolumeDoBlackHoleParaAPonte];
+        });
+    };
+    if (AudioObjectAddPropertyListenerBlock(dispositivo, &endereco, dispatch_get_main_queue(), bloco) == noErr) {
+        self.vigiaDoVolumeDoBlackHole = bloco;
+        self.blackHoleVigiado = dispositivo;
+    }
+}
+
+// No fim da gravação o cursor volta ao nível a que se ouvia (com o que se
+// tiver mexido pelo meio), e a ponte deixa de atenuar. No fecho da app a ponte
+// não se relança: está a ser parada.
+- (void)reporOVolumeDoBlackHoleRelancandoAPonte:(BOOL)relancar {
+    if (self.vigiaDoVolumeDoBlackHole) {
+        AudioObjectPropertyAddress endereco = { kAudioDevicePropertyVolumeScalar, kAudioDevicePropertyScopeOutput,
+                                                kAudioObjectPropertyElementWildcard };
+        AudioObjectRemovePropertyListenerBlock(self.blackHoleVigiado, &endereco, dispatch_get_main_queue(),
+                                               self.vigiaDoVolumeDoBlackHole);
+        self.vigiaDoVolumeDoBlackHole = nil;
+    }
+    self.geracaoDoVolumeDoBlackHole += 1;
+    if (self.atenuacaoNaPonte >= 0.0) return;
+    Float32 alvo = (Float32)self.atenuacaoNaPonte;
+    BOOL reposto = ZPSetLoopbackVolumeDB(alvo);
+    self.atenuacaoNaPonte = 0.0;
+    if (relancar) [self applyBs2bConfiguration];
+    if (reposto) [[NSUserDefaults standardUserDefaults] removeObjectForKey:kZPVolumeDoBlackHoleAReporKey];
+    ZPRegistarFrequencia([NSString stringWithFormat:@"repor: volume do BlackHole a %.2f dB: %@",
+                          alvo, reposto ? @"reposto" : @"FALHOU; fica para o próximo arranque"]);
+}
+
+// Uma gravação que pôs o BlackHole a 0 dB e não chegou ao fim (a app foi
+// abaixo): repõe-se no arranque, como a frequência.
+- (void)reporVolumeDoBlackHoleDeixadoPorUmaGravacao {
+    NSUserDefaults *preferencias = [NSUserDefaults standardUserDefaults];
+    if (![preferencias objectForKey:kZPVolumeDoBlackHoleAReporKey]) return;
+    Float32 alvo = (Float32)[preferencias doubleForKey:kZPVolumeDoBlackHoleAReporKey];
+    BOOL reposto = alvo < 0.0f && ZPSetLoopbackVolumeDB(alvo);
+    if (reposto || alvo >= 0.0f) [preferencias removeObjectForKey:kZPVolumeDoBlackHoleAReporKey];
+    ZPRegistarFrequencia([NSString stringWithFormat:@"arranque: volume do BlackHole a %.2f dB, deixado por uma gravação: %@",
+                          alvo, reposto ? @"reposto" : @"FALHOU"]);
 }
 
 #pragma mark - Frequência do BlackHole durante a gravação
@@ -3316,7 +3427,8 @@ static BOOL ZPHaCava(void) { return ZPPgrepDoCava(@"/usr/bin/pgrep", @[]) == 0; 
         && [self.bs2bRunningOutputName isEqualToString:saida]
         && [self.bs2bRunningProfile isEqualToString:ZPCurrentBS2BProfile()]
         && [self.bs2bRunningEq isEqualToString:ZPCurrentBS2BEq()]
-        && self.bs2bRunningProcessing == processar) {
+        && self.bs2bRunningProcessing == processar
+        && self.bs2bRunningVolume == self.atenuacaoNaPonte) {
         self.bs2bAplicando = NO;
         return;   // já está como deve estar
     }
@@ -3734,6 +3846,12 @@ static BOOL ZPHaCava(void) { return ZPPgrepDoCava(@"/usr/bin/pgrep", @[]) == 0; 
     } else {
         [argumentos addObjectsFromArray:@[@"--perfil", @"nenhum"]];
     }
+    // A gravar, o que o cursor do BlackHole atenuava passa para aqui (ver
+    // -passarOVolumeDoBlackHoleParaAPonte).
+    double volume = self.atenuacaoNaPonte;
+    if (volume < 0.0) {
+        [argumentos addObject:[NSString stringWithFormat:@"--volume=%.2f", volume]];
+    }
     if (!caminhoRegisto.length) {
         [argumentos addObject:@"--silencioso"];
     }
@@ -3780,6 +3898,7 @@ static BOOL ZPHaCava(void) { return ZPPgrepDoCava(@"/usr/bin/pgrep", @[]) == 0; 
         self.bs2bRunningProfile = perfil;
         self.bs2bRunningEq = eq;
         self.bs2bRunningProcessing = processar;
+        self.bs2bRunningVolume = volume;
         NSLog(@"[bs2b] ARRANQUE pid %d: perfil «%@», eq «%@», processamento %@, saída «%@».",
               task.processIdentifier, perfil, eq.length ? eq.lastPathComponent : @"nenhuma",
               processar ? @"ligado" : @"desligado", nomeSaida);
@@ -13616,7 +13735,9 @@ didReceiveNotificationResponse:(UNNotificationResponse *)resposta
         [self deixarDeVigiarOMusica];
         [self.audioCapture stopCapturingAudio];
         self.isRecording = NO;
+        [self reporOSomDoMusica];
     }
+    [self reporOVolumeDoBlackHoleRelancandoAPonte:NO];
     [self reporFrequenciaDoLoopbackRelancandoAPonte:NO];
     [self stopCava];
     [self stopBs2bIfRunning];
