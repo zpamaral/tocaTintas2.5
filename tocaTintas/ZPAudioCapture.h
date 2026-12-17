@@ -46,6 +46,11 @@ double ZPMusicCurrentTrackSampleRate(void);
 /// incluindo não responder em dois segundos.
 BOOL ZPMusicCommand(NSString *comando);
 
+/// O que no Música mexe no ganho e é scriptável: @{ @"volume": 0–100,
+/// @"mudo": BOOL, @"equalizador": BOOL }. nil se o Música não estiver aberto
+/// ou não responder. Nunca abre o Música.
+NSDictionary<NSString *, NSNumber *> *ZPMusicSaidaDoSom(void);
+
 /// Manda o Música tocar, uma vez só e parar no fim, a faixa da biblioteca com
 /// este persistent ID. Devolve NO se o Música não estiver aberto, se a faixa
 /// já lá não estiver, ou se não responder em seis segundos. Nunca abre o Música.

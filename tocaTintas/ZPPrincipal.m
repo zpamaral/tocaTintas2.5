@@ -519,6 +519,13 @@ static dispatch_queue_t ZPFilaDaPaginaATocar(void);
 @property (assign, nonatomic) NSUInteger recomecosPelaGrelha;
 @property (assign, nonatomic) NSUInteger geracaoDoRecomeco;
 @property (assign, nonatomic) NSTimeInterval esperaPelaGrelhaDesde;   // 0: não se espera
+// O que estava no Música antes de a gravação o pôr no máximo (ver
+// -porOMusicaNoMaximoParaGravar): o volume, se houver que o repor, e o equalizador.
+// O recomeço pela grelha pára e inicia a gravação sem repor nada pelo meio.
+@property (assign, nonatomic) BOOL haVolumeDoMusicaARepor;
+@property (assign, nonatomic) NSInteger volumeDoMusicaARepor;
+@property (assign, nonatomic) BOOL equalizadorDoMusicaARepor;
+@property (assign, nonatomic) BOOL recomecoPelaGrelhaEmCurso;
 // O estado da grelha da gravação em curso, que dá a cor ao ⏺.
 @property (assign, nonatomic) ZPEstadoDaGrelha estadoDaGrelha;
 // O álbum que se está a gravar, para parar no fim dele (ver
@@ -2329,6 +2336,7 @@ static AudioObjectID ZPColunasIntegradas(void) {
         #endif
         self.isRecording = NO;
         [self reporFrequenciaDoLoopbackRelancandoAPonte:YES];
+        if (!self.recomecoPelaGrelhaEmCurso) [self reporOSomDoMusica];
     } else {
         // Pelo BlackHole, a frequência acerta-se pela do Música: já agora, se
         // houver faixa escolhida, e depois a cada faixa que comece a tocar.
@@ -2341,6 +2349,7 @@ static AudioObjectID ZPColunasIntegradas(void) {
         double frequenciaDoMusica = peloLoopback ? ZPMusicCurrentTrackSampleRate() : 0.0;
         if (peloLoopback) {
             [self acertarFrequenciaDoLoopbackPara:frequenciaDoMusica];
+            [self porOMusicaNoMaximoParaGravar];
         }
         self.faixaDaGravacao = nil;
         self.aindaNaPrimeiraFaixa = YES;
@@ -2369,9 +2378,51 @@ static AudioObjectID ZPColunasIntegradas(void) {
             if (frequenciaDoMusica <= 0.0) [self acertarFrequenciaPeloMusica];
         } else if (!self.isRecording) {
             [self reporFrequenciaDoLoopbackRelancandoAPonte:YES];
+            [self reporOSomDoMusica];
         }
     }
     [self updateRecordButtonAppearance:self.isRecording];
+}
+
+// Com o volume do Música abaixo do máximo, ou o equalizador ligado, cada
+// amostra sai multiplicada e nada fica na grelha: a 2026-12-17 («Slip and
+// Slide», dos Moose) parecia o AAC das entradas da biblioteca, mas a grelha
+// nunca voltava, e o recomeço ficava à espera dela. Põe-se tudo no máximo
+// antes de abrir o ficheiro, e repõe-se no fim. O que se ouve passa pelo
+// BlackHole e pela ponte: o volume que conta é o da saída. Sem som («mute»)
+// não se mexe: só fica escrito. O Sound Check não é scriptável; esse, só a
+// grelha o apanha.
+- (void)porOMusicaNoMaximoParaGravar {
+    NSDictionary<NSString *, NSNumber *> *saida = ZPMusicSaidaDoSom();
+    if (!saida) return;
+    NSInteger volume = saida[@"volume"].integerValue;
+    if (volume < 100 && ZPMusicCommand(@"set sound volume to 100")) {
+        if (!self.haVolumeDoMusicaARepor) {
+            self.haVolumeDoMusicaARepor = YES;
+            self.volumeDoMusicaARepor = volume;
+        }
+        ZPRegistarFrequencia([NSString stringWithFormat:@"gravar: volume do Música a %ld; posto a 100", (long)volume]);
+    }
+    if (saida[@"equalizador"].boolValue && ZPMusicCommand(@"set EQ enabled to false")) {
+        self.equalizadorDoMusicaARepor = YES;
+        ZPRegistarFrequencia(@"gravar: equalizador do Música ligado; desligado");
+    }
+    if (saida[@"mudo"].boolValue) {
+        ZPRegistarFrequencia(@"gravar: o Música está sem som («mute»); fica");
+    }
+}
+
+- (void)reporOSomDoMusica {
+    if (self.haVolumeDoMusicaARepor) {
+        if (ZPMusicCommand([NSString stringWithFormat:@"set sound volume to %ld", (long)self.volumeDoMusicaARepor])) {
+            ZPRegistarFrequencia([NSString stringWithFormat:@"gravar: volume do Música reposto a %ld", (long)self.volumeDoMusicaARepor]);
+        }
+        self.haVolumeDoMusicaARepor = NO;
+    }
+    if (self.equalizadorDoMusicaARepor) {
+        if (ZPMusicCommand(@"set EQ enabled to true")) ZPRegistarFrequencia(@"gravar: equalizador do Música religado");
+        self.equalizadorDoMusicaARepor = NO;
+    }
 }
 
 #pragma mark - Frequência do BlackHole durante a gravação
@@ -10692,7 +10743,9 @@ static const NSTimeInterval ZPEsperaMaximaPelaGrelha = 60.0;
 - (void)recomecarAGravacaoComoAMao {
     NSUInteger feitos = self.recomecosPelaGrelha;
     [self.audioCapture abandonCapturingAudio];
+    self.recomecoPelaGrelhaEmCurso = YES;    // o volume e o equalizador ficam
     [self recordAudio];                      // parar a gravação
+    self.recomecoPelaGrelhaEmCurso = NO;
     ZPMusicCommand(@"stop");                 // parar a reprodução
     NSUInteger geracao = self.geracaoDoRecomeco;
     __weak typeof(self) fraco = self;

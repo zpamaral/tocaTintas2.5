@@ -242,6 +242,14 @@ BOOL ZPMusicCommand(NSString *comando) {
     return ZPDizerAoMusica(comando, 2) != nil;
 }
 
+NSDictionary<NSString *, NSNumber *> *ZPMusicSaidaDoSom(void) {
+    NSAppleEventDescriptor *r = ZPDizerAoMusica(@"get {sound volume, mute, EQ enabled}", 2);
+    if (r.numberOfItems != 3) return nil;
+    return @{ @"volume":      @([r descriptorAtIndex:1].int32Value),
+              @"mudo":        @([r descriptorAtIndex:2].booleanValue),
+              @"equalizador": @([r descriptorAtIndex:3].booleanValue) };
+}
+
 // «with once»: no fim da faixa o Música pára, em vez de seguir pela biblioteca.
 // O prazo é maior do que o dos outros comandos porque o «whose» percorre a
 // biblioteca. O pid vai para dentro de um script: só passa se for hexadecimal.
