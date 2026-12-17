@@ -13,7 +13,7 @@ menu Ajuda usa hoje, e o antigo, LSM).
 
 Corre-se depois de mudar o manual; o livro sai em ../tocaTintas.help, que é o
 que vai para dentro da aplicação. No fim, o manual e as imagens são publicados
-no servidor, /Volumes/amaral-1/Sites/tocaTintas/
+no servidor, /Volumes/amaral-1/Sites/tocaTintas/ (ou /Volumes/amaral)
 (https://sim.zpsou.eu/~amaral/tocaTintas/), só os que mudaram; com o servidor
 desmontado, o livro sai na mesma e o script diz que não publicou. Até 2026-11 a
 cópia que mandava era a do servidor. Depois de substituir o livro, o macOS pode
@@ -36,7 +36,11 @@ LINGUA = 'pt-PT'
 IDENTIFICADOR = 'JPSdA.tocaTintas.help'
 TITULO = 'Ajuda do tocaTintas'
 SITIO = 'https://sim.zpsou.eu/~amaral/'
-SERVIDOR = Path('/Volumes/amaral-1/Sites/tocaTintas')
+# O servidor monta-se como /Volumes/amaral-1 quando o disco da fonoteca, que também
+# se chama «amaral», já está montado, e como /Volumes/amaral quando não está. É o
+# que tem o manual em Sites/tocaTintas; com os dois montados, o amaral-1.
+SERVIDORES = [Path('/Volumes/amaral-1/Sites/tocaTintas'), Path('/Volumes/amaral/Sites/tocaTintas')]
+SERVIDOR = next((s for s in SERVIDORES if (s / 'tocaTintas.html').is_file()), SERVIDORES[0])
 
 # As três primeiras secções são a apresentação: vão juntas para a página de entrada.
 ENTRADA = ('nome', 'sinopse', 'descricao')
@@ -277,7 +281,7 @@ def publicar():
     """Copia o manual e as imagens para o servidor, só os que mudaram (com as
     datas), sem apagar lá nada."""
     if not SERVIDOR.parent.is_dir():
-        print(f'Servidor desmontado ({SERVIDOR.parent}): o manual não foi publicado.')
+        print(f'Servidor desmontado ({", ".join(str(s.parent) for s in SERVIDORES)}): o manual não foi publicado.')
         return
     fontes = [MANUAL] + sorted(p for p in (AQUI / 'imagens').iterdir() if p.is_file() and not p.name.startswith('.'))
     copiados = []
