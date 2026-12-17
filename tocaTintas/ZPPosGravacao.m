@@ -1869,23 +1869,40 @@ static void ZPCortarPelaTOC(const ZPGravacao *g, NSArray<NSMutableDictionary *> 
         }
     }
 
-    // As interrompidas: o início salta entre dois pontos seguidos.
+    // As interrompidas: o início salta entre dois pontos seguidos, e o salto
+    // fica. Um ponto só, fora, a que o seguinte já não dá razão, é da pergunta
+    // e não do som: no Mezcal Head de 2026-12-17 uma resposta levou 0,246 s
+    // contra 0,126 s das vizinhas, mas o atraso veio depois de o Música ler a
+    // posição; o acerto pela demora adiantou-a 0,12 s, e «Girl On a Motorbike»
+    // passava por interrompida com a posição a 1–6 ms da cadeia de ponta a
+    // ponta e nenhum buraco no som. Esse ponto deita-se fora. O último ponto
+    // da faixa não tem quem o desminta e continua a contar como interrupção.
     NSMutableArray *inicioDaFaixa = [NSMutableArray array];   // NSNumber, ou NSNull sem pontos
     for (NSUInteger i = 0; i < faixas.count; ++i) {
         NSArray<NSNumber *> *s = inicios[i];
-        NSUInteger ate = s.count;
-        for (NSUInteger k = 1; k < s.count; ++k) {
-            double salto = s[k].doubleValue - s[k-1].doubleValue;
-            if (fabs(salto) > L.desvioDaCadeia * taxa) {
-                faixas[i][@"interrompida"] = [NSString stringWithFormat:
-                    @"interrompida: o Música %@ %.2f s entre os %@ e os %@ do ficheiro (pausa ou encravamento), e a faixa tem um buraco",
-                    salto > 0 ? @"parou" : @"saltou", fabs(salto) / taxa,
-                    ZPTempo([tramasDosPontos[i][k-1] longLongValue], taxa), ZPTempo([tramasDosPontos[i][k] longLongValue], taxa)];
-                ate = k;
-                break;
+        NSMutableArray<NSNumber *> *bons = [NSMutableArray array];
+        NSMutableArray<NSNumber *> *tramasBoas = [NSMutableArray array];
+        for (NSUInteger k = 0; k < s.count; ++k) {
+            if (bons.count) {
+                const double antes = bons.lastObject.doubleValue;
+                const double salto = s[k].doubleValue - antes;
+                if (fabs(salto) > L.desvioDaCadeia * taxa) {
+                    if (k + 1 < s.count && fabs(s[k+1].doubleValue - antes) <= L.desvioDaCadeia * taxa) continue;
+                    faixas[i][@"interrompida"] = [NSString stringWithFormat:
+                        @"interrompida: o Música %@ %.2f s entre os %@ e os %@ do ficheiro (pausa ou encravamento), e a faixa tem um buraco",
+                        salto > 0 ? @"parou" : @"saltou", fabs(salto) / taxa,
+                        ZPTempo(tramasBoas.lastObject.longLongValue, taxa), ZPTempo([tramasDosPontos[i][k] longLongValue], taxa)];
+                    break;
+                }
             }
+            [bons addObject:s[k]];
+            [tramasBoas addObject:tramasDosPontos[i][k]];
         }
-        [inicioDaFaixa addObject:ate ? @(ZPMediana([s subarrayWithRange:NSMakeRange(0, ate)])) : [NSNull null]];
+        // As cadeias só vêem os pontos que contam: os de antes da interrupção,
+        // sem os que se deitaram fora.
+        inicios[i] = bons;
+        tramasDosPontos[i] = tramasBoas;
+        [inicioDaFaixa addObject:bons.count ? @(ZPMediana(bons)) : [NSNull null]];
     }
 
     // As cadeias: faixas seguidas cujos inícios batem com a soma das durações.
