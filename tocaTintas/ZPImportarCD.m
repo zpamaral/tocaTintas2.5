@@ -258,12 +258,23 @@ static NSDictionary *ZPEdicaoDoMusica(NSDictionary *disco) {
     return um;
 }
 
+// Só se abre o .TOC.plist dos volumes «cddafs». O getfsstat com MNT_NOWAIT dá
+// o tipo de cada volume pelo que o núcleo já sabe, sem lhes tocar: um disco a
+// dormir não acorda, e um volume de rede que deixou de responder não prende.
 + (NSURL *)volumeDoCD {
-    for (NSURL *v in [[NSFileManager defaultManager] mountedVolumeURLsIncludingResourceValuesForKeys:nil
-                                                                                             options:NSVolumeEnumerationSkipHiddenVolumes]) {
-        if (ZPTOCDoVolume(v)) return v;
+    int n = getfsstat(NULL, 0, MNT_NOWAIT);
+    if (n <= 0) return nil;
+    struct statfs *volumes = calloc((size_t)n, sizeof(struct statfs));
+    if (!volumes) return nil;
+    n = getfsstat(volumes, (int)((size_t)n * sizeof(struct statfs)), MNT_NOWAIT);
+    NSURL *cd = nil;
+    for (int i = 0; i < n && !cd; ++i) {
+        if (strcmp(volumes[i].f_fstypename, "cddafs") != 0) continue;
+        NSURL *v = [NSURL fileURLWithFileSystemRepresentation:volumes[i].f_mntonname isDirectory:YES relativeToURL:nil];
+        if (ZPTOCDoVolume(v)) cd = v;
     }
-    return nil;
+    free(volumes);
+    return cd;
 }
 
 - (instancetype)init {

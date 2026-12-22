@@ -6521,7 +6521,11 @@ typedef NS_ENUM(NSInteger, ZPTecla) {
         return [self haEstacaoCorrente];
     }
     if (item.action == @selector(guardarEstacaoComo:)) return [self haEstacaoCorrente];
-    if (item.action == @selector(processarCD:)) return [ZPImportarCD partilhado].ocupado || [ZPImportarCD volumeDoCD] != nil;
+    // Pelo CD que os avisos de montagem já deixaram em cdVolumeURL, sem tocar em
+    // disco nenhum: o menu abre-se na thread principal, e perguntar aqui a cada
+    // volume pelo .TOC.plist acordava o Puba Deux (disco USB que dorme aos 10
+    // min) e trazia a bola de praia ao abrir a Reprodução.
+    if (item.action == @selector(processarCD:)) return [ZPImportarCD partilhado].ocupado || self.cdVolumeURL != nil;
     return YES;
 }
 
