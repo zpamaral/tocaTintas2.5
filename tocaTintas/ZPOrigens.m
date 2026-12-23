@@ -13,6 +13,7 @@
 
 #import "ZPOrigens.h"
 #import "ZPChaveDoAlbum.h"   // ZPChaveDoArtista
+#import "ZPCelulaDeTexto.h"   // o texto centrado nas riscas
 #include <sqlite3.h>
 
 typedef NS_ENUM(NSInteger, ZPLado) { ZPLadoOrigens = 0, ZPLadoArtistas = 1, ZPLadoArtistasDoMusica = 2, ZPLadoGenerosDoMusica = 3 };
@@ -660,16 +661,12 @@ static NSString *ZPPrimeiroArtista(NSString *a) {
         }
         return b;
     }
-    NSTextField *campo = [self.lista makeViewWithIdentifier:col owner:self];
-    if (!campo) {
-        campo = [NSTextField labelWithString:@""];
-        campo.identifier = col;
-        campo.lineBreakMode = NSLineBreakByTruncatingTail;
-    }
+    NSTableCellView *celula = ZPCelulaDeTexto(self.lista, col);
+    NSTextField *campo = celula.textField;
     campo.stringValue = [col isEqualToString:@"nome"] ? l[0] : [col isEqualToString:@"faixas"] ? [l[2] description] : l[1];
     campo.alignment = [col isEqualToString:@"faixas"] ? NSTextAlignmentRight : NSTextAlignmentNatural;
     campo.textColor = [col isEqualToString:@"nome"] ? NSColor.labelColor : NSColor.secondaryLabelColor;
-    return campo;
+    return celula;
 }
 
 - (IBAction)escolherOrigem:(NSPopUpButton *)b {
@@ -696,12 +693,8 @@ static NSString *ZPPrimeiroArtista(NSString *a) {
         caixa.state = [[self regrasDoLado][[self sementeSeleccionada]] containsObject:g] ? NSControlStateValueOn : NSControlStateValueOff;
         return caixa;
     }
-    NSTextField *campo = [t makeViewWithIdentifier:coluna.identifier owner:self];
-    if (!campo) {
-        campo = [NSTextField labelWithString:@""];
-        campo.identifier = coluna.identifier;
-        campo.lineBreakMode = NSLineBreakByTruncatingTail;
-    }
+    NSTableCellView *celula = ZPCelulaDeTexto(t, coluna.identifier);
+    NSTextField *campo = celula.textField;
     if (t == self.sementes) {
         NSString *k = [self chavesDoLado][linha];
         campo.stringValue = k;
@@ -723,7 +716,7 @@ static NSString *ZPPrimeiroArtista(NSString *a) {
         campo.textColor = NSColor.labelColor;
         campo.alignment = NSTextAlignmentNatural;
     }
-    return campo;
+    return celula;
 }
 
 - (void)tableViewSelectionDidChange:(NSNotification *)nota {

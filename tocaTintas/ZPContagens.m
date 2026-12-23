@@ -24,6 +24,7 @@
 //
 
 #import "ZPContagens.h"
+#import "ZPCelulaDeTexto.h"   // o texto centrado nas riscas
 #include <sqlite3.h>
 #include <sys/stat.h>
 
@@ -397,21 +398,17 @@ static NSString *ZPChaveDaLinha(NSDictionary *l) {
 }
 
 - (NSView *)tableView:(NSTableView *)t viewForTableColumn:(NSTableColumn *)coluna row:(NSInteger)linha {
-    NSTextField *c = [t makeViewWithIdentifier:coluna.identifier owner:self];
+    NSTableCellView *celula = ZPCelulaDeTexto(t, coluna.identifier);
+    NSTextField *c = celula.textField;
     BOOL numero = [coluna.identifier isEqualToString:@"vezes"];
-    if (!c) {
-        c = [NSTextField labelWithString:@""];
-        c.identifier = coluna.identifier;
-        c.lineBreakMode = NSLineBreakByTruncatingTail;
-        if (numero) {
-            c.alignment = NSTextAlignmentRight;
-            c.font = [NSFont monospacedDigitSystemFontOfSize:NSFont.systemFontSize weight:NSFontWeightRegular];
-        }
+    if (numero) {
+        c.alignment = NSTextAlignmentRight;
+        c.font = [NSFont monospacedDigitSystemFontOfSize:NSFont.systemFontSize weight:NSFontWeightRegular];
     }
     id valor = self.visiveis[(NSUInteger)linha][coluna.identifier];
     c.stringValue = numero ? [valor stringValue] : (valor ?: @"");
-    c.toolTip = numero ? nil : c.stringValue;
-    return c;
+    celula.toolTip = numero ? nil : c.stringValue;
+    return celula;
 }
 
 - (void)tableView:(NSTableView *)t sortDescriptorsDidChange:(NSArray<NSSortDescriptor *> *)antigos {

@@ -29,6 +29,7 @@ SOFTWARE.
 #import "ZPLigacoesDoMusicaWindowController.h"
 #import <AVFoundation/AVFoundation.h>
 #import "ZPCatalogoDaApple.h"
+#import "ZPCelulaDeTexto.h"   // o texto centrado nas riscas
 #include <sqlite3.h>
 
 // O critério com que o sincronizar encontrou a candidata: só aqui, quando a
@@ -791,22 +792,17 @@ static NSString *ZPLMNomeDoCriterio(NSString *c) {
 }
 
 - (NSView *)tableView:(NSTableView *)t viewForTableColumn:(NSTableColumn *)coluna row:(NSInteger)linha {
-    NSTextField *campo = [t makeViewWithIdentifier:coluna.identifier owner:self];
-    if (!campo) {
-        campo = [NSTextField labelWithString:@""];
-        campo.identifier = coluna.identifier;
-        campo.lineBreakMode = NSLineBreakByTruncatingTail;
-        campo.cell.truncatesLastVisibleLine = YES;
-    }
+    NSTableCellView *celula = ZPCelulaDeTexto(t, coluna.identifier);
+    NSTextField *campo = celula.textField;
     NSString *texto = [self textoDe:t coluna:coluna.identifier linha:linha];
     campo.stringValue = texto;
-    campo.toolTip = texto.length > 20 ? texto : nil;
+    celula.toolTip = texto.length > 20 ? texto : nil;
     BOOL nenhuma = t == self.tabelaDasCandidatas && linha >= (NSInteger)[self candidatasDe:[self casoSeleccionado]].count;
     campo.font = nenhuma ? [NSFont systemFontOfSize:NSFont.systemFontSize weight:NSFontWeightMedium]
                          : [NSFont systemFontOfSize:NSFont.systemFontSize];
     campo.alignment = [@[@"faixa", @"vezes", @"duracao"] containsObject:coluna.identifier] ? NSTextAlignmentRight
                                                                                          : NSTextAlignmentNatural;
-    return campo;
+    return celula;
 }
 
 - (void)tableViewSelectionDidChange:(NSNotification *)nota {
