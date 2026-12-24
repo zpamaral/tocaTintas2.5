@@ -39,6 +39,48 @@ BOOL ZPSaidaEBluetooth(void) {
     return transporte == kAudioDeviceTransportTypeBluetooth || transporte == kAudioDeviceTransportTypeBluetoothLE;
 }
 
+// As extensões que chegam aos leitores com os bytes em memória: o FLAC (que o
+// tocaTintas também toca pelo AVAudioPlayer), as outras que a biblioteca
+// reconhece fora do WavPack, APE e Opus (que têm descodificadores próprios), e
+// as que uma lista M3U pode trazer. Cada uma com
+// o tipo para o AVAudioPlayer e o do AudioToolbox, para o AudioFileOpenWithCallbacks.
+// O FLAC e o AAC em bruto (ADTS) não têm constante AVFileType; o UTI serve.
+typedef struct { NSString *extensao; AVFileType tipo; AudioFileTypeID tipoAT; } ZPTipoDeAudio;
+
+static const ZPTipoDeAudio *ZPTiposDeAudio(NSUInteger *quantos) {
+    static ZPTipoDeAudio tabela[8];
+    static dispatch_once_t umaVez;
+    dispatch_once(&umaVez, ^{
+        tabela[0] = (ZPTipoDeAudio){ @"mp3",  AVFileTypeMPEGLayer3,      kAudioFileMP3Type };
+        tabela[1] = (ZPTipoDeAudio){ @"m4a",  AVFileTypeAppleM4A,        kAudioFileM4AType };
+        tabela[2] = (ZPTipoDeAudio){ @"wav",  AVFileTypeWAVE,            kAudioFileWAVEType };
+        tabela[3] = (ZPTipoDeAudio){ @"aiff", AVFileTypeAIFF,            kAudioFileAIFFType };
+        tabela[4] = (ZPTipoDeAudio){ @"aif",  AVFileTypeAIFF,            kAudioFileAIFFType };
+        tabela[5] = (ZPTipoDeAudio){ @"caf",  AVFileTypeCoreAudioFormat, kAudioFileCAFType };
+        tabela[6] = (ZPTipoDeAudio){ @"aac",  @"public.aac-audio",       kAudioFileAAC_ADTSType };
+        tabela[7] = (ZPTipoDeAudio){ @"flac", @"org.xiph.flac",          kAudioFileFLACType };
+    });
+    *quantos = sizeof(tabela) / sizeof(tabela[0]);
+    return tabela;
+}
+
+AVFileType ZPTipoDoFicheiroDeAudio(NSString *extensao) {
+    NSUInteger n = 0;
+    const ZPTipoDeAudio *t = ZPTiposDeAudio(&n);
+    NSString *e = extensao.lowercaseString;
+    for (NSUInteger i = 0; i < n; ++i) if ([t[i].extensao isEqualToString:e]) return t[i].tipo;
+    return nil;
+}
+
+// O tipo do AudioToolbox para um tipo da tabela; 0 (adivinhar) se não estiver lá.
+static AudioFileTypeID ZPTipoAudioToolbox(AVFileType tipo) {
+    if (!tipo) return 0;
+    NSUInteger n = 0;
+    const ZPTipoDeAudio *t = ZPTiposDeAudio(&n);
+    for (NSUInteger i = 0; i < n; ++i) if ([t[i].tipo isEqualToString:tipo]) return t[i].tipoAT;
+    return 0;
+}
+
 // O identificador (UID) do BlackHole, para o espelho do cava. nil se não houver.
 static NSString *ZPUIDDoBlackHole(void) {
     AudioObjectPropertyAddress addr = {
@@ -85,6 +127,13 @@ static SInt64 ZPTamanhoMemoria(void *dados) {
     return (SInt64)((__bridge NSData *)dados).length;
 }
 
+BOOL ZPFormatoReconheceSeSemTipo(NSData *dados) {
+    AudioFileID ficheiro = NULL;
+    OSStatus s = AudioFileOpenWithCallbacks((__bridge void *)dados, ZPLerMemoria, NULL, ZPTamanhoMemoria, NULL, 0, &ficheiro);
+    if (ficheiro) AudioFileClose(ficheiro);
+    return s == noErr;
+}
+
 #pragma mark -
 
 @interface ZPLeitorEspacial ()
@@ -115,10 +164,17 @@ static SInt64 ZPTamanhoMemoria(void *dados) {
 }
 
 - (nullable instancetype)initWithData:(NSData *)data error:(NSError **)outError {
-    self = [super initWithData:data error:outError];
+    return [self initWithData:data fileTypeHint:nil error:outError];
+}
+
+// Com o tipo, o AVAudioPlayer e o AudioFile não adivinham o formato pelos
+// primeiros bytes (ver ZPTipoDoFicheiroDeAudio).
+- (nullable instancetype)initWithData:(NSData *)data fileTypeHint:(nullable NSString *)utiString error:(NSError **)outError {
+    self = [super initWithData:data fileTypeHint:utiString error:outError];
     if (!self) return nil;
     _bytes = data;
-    OSStatus s = AudioFileOpenWithCallbacks((__bridge void *)_bytes, ZPLerMemoria, NULL, ZPTamanhoMemoria, NULL, 0, &_ficheiro);
+    OSStatus s = AudioFileOpenWithCallbacks((__bridge void *)_bytes, ZPLerMemoria, NULL, ZPTamanhoMemoria, NULL,
+                                            ZPTipoAudioToolbox(utiString), &_ficheiro);
     if (s == noErr) s = ExtAudioFileWrapAudioFileID(_ficheiro, false, &_descodificador);
     return [self prepararComEstado:s erro:outError] ? self : nil;
 }

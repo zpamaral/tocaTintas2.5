@@ -344,3 +344,7 @@
 "cd_col_format" = "Формат";
 "cd_loss" = "Извлечение";
 "accuraterip_partial_title" = "AccurateRip и CTDB: рип требует проверки";
+"damaged_file_title" = "Повреждённый файл: %@";
+"unplayable_file_title" = "Не удалось воспроизвести: %@";
+"damaged_file_body_script" = "В папке %@ запустите %@.";
+"damaged_file_body" = "Проверьте файл в %@.";

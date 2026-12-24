@@ -12086,8 +12086,8 @@ static const NSInteger ZPPastasPorVoltaNoAccurateRip = 5;
             UNNotificationPresentationOptionSound);
 }
 
-// O aviso das ligações abre a janela delas, e o da gravação processada mostra
-// os FLAC no Finder; os outros (a faixa a tocar, o fim de uma gravação) trazem
+// O aviso das ligações abre a janela delas, o da gravação processada mostra
+// os FLAC no Finder, e o de um ficheiro danificado mostra-o a ele; os outros (a faixa a tocar, o fim de uma gravação) trazem
 // o tocaTintas para a frente, como antes de haver delegado.
 - (void)userNotificationCenter:(UNUserNotificationCenter *)centro
 didReceiveNotificationResponse:(UNNotificationResponse *)resposta
@@ -12097,6 +12097,9 @@ didReceiveNotificationResponse:(UNNotificationResponse *)resposta
     } else if ([resposta.notification.request.identifier isEqualToString:@"GravacaoProcessada"]) {
         NSString *pasta = resposta.notification.request.content.userInfo[@"pasta"];
         if (pasta) [[NSWorkspace sharedWorkspace] selectFile:nil inFileViewerRootedAtPath:pasta];
+    } else if ([resposta.notification.request.identifier hasPrefix:@"FicheiroDanificado:"]) {
+        NSString *ficheiro = resposta.notification.request.content.userInfo[@"ficheiro"];
+        if (ficheiro) [[NSWorkspace sharedWorkspace] selectFile:ficheiro inFileViewerRootedAtPath:@""];
     }
     acabar();
 }
@@ -12429,7 +12432,13 @@ didReceiveNotificationResponse:(UNNotificationResponse *)resposta
     // leitor é o -acertarMotorASaida.
     Class leitor = ZPSaidaEBluetooth() ? [ZPLeitorEspacial class] : [AVAudioPlayer class];
     if (dataToUse) {
-        self.audioPlayer = [[leitor alloc] initWithData:dataToUse error:&error];
+        // Com o tipo pela extensão: sem ele, o formato adivinha-se pelos
+        // primeiros bytes, e um MP3 com lixo depois da etiqueta não arrancava
+        // (ver ZPTipoDoFicheiroDeAudio). Pelo endereço não é preciso: aí vale
+        // a extensão.
+        self.audioPlayer = [[leitor alloc] initWithData:dataToUse
+                                           fileTypeHint:ZPTipoDoFicheiroDeAudio(trackURL.pathExtension)
+                                                  error:&error];
     } else {
         self.audioPlayer = [[leitor alloc] initWithContentsOfURL:trackURL error:&error];
     }
@@ -12489,10 +12498,17 @@ didReceiveNotificationResponse:(UNNotificationResponse *)resposta
     // leitor é o -acertarMotorASaida.
     Class leitor = ZPSaidaEBluetooth() ? [ZPLeitorEspacial class] : [AVAudioPlayer class];
     if (dataToUse) {
-        self.audioPlayer = [[leitor alloc] initWithData:dataToUse error:&error];
+        // Com o tipo pela extensão: sem ele, o formato adivinha-se pelos
+        // primeiros bytes, e um MP3 com lixo depois da etiqueta não arrancava
+        // (ver ZPTipoDoFicheiroDeAudio). Pelo endereço não é preciso: aí vale
+        // a extensão.
+        self.audioPlayer = [[leitor alloc] initWithData:dataToUse
+                                           fileTypeHint:ZPTipoDoFicheiroDeAudio(trackURL.pathExtension)
+                                                  error:&error];
     } else {
         self.audioPlayer = [[leitor alloc] initWithContentsOfURL:trackURL error:&error];
     }
+    [self verificarFicheiroDanificado:trackURL dados:dataToUse tocou:(error == nil)];
     if (error) {
         #ifdef DEBUG
         NSLog(@"Error initializing audio player: %@", error.localizedDescription);
@@ -12519,6 +12535,70 @@ didReceiveNotificationResponse:(UNNotificationResponse *)resposta
     // 0 dB e a normalização desta faixa desaparecia sem aviso. Quem repõe os
     // valores de raiz em cada faixa é agora o -primeReplayGainForTrack:, lá em
     // cima, e esse empurra o que repõe.
+}
+
+#pragma mark - Ficheiros danificados
+
+static NSString *const kZPFicheirosDanificadosAvisados = @"ficheirosDanificadosAvisados";
+
+// Um MP3 ou um M4A cujo formato só se reconhece pela extensão — lixo entre a
+// etiqueta ID3 e o primeiro quadro (2026-12-24, Rabbit in the Moon), contentor
+// torto — toca, graças ao tipo declarado (ver ZPTipoDoFicheiroDeAudio), mas
+// fica um aviso, com o roteiro que o arranja. Também avisa de uma faixa que não
+// se conseguiu tocar de todo. Lê só o princípio do ficheiro (mapeado, se não
+// vier adiantado), fora do thread principal; num CD não se verifica.
+- (void)verificarFicheiroDanificado:(NSURL *)faixa dados:(NSData *)dados tocou:(BOOL)tocou {
+    NSString *ext = faixa.pathExtension.lowercaseString;
+    NSString *roteiro = [ext isEqualToString:@"mp3"] ? @"limpar_mp3.sh"
+                      : [ext isEqualToString:@"m4a"] ? @"limpar_m4a.sh" : nil;
+    if (!faixa.isFileURL || (tocou && !roteiro)) return;
+    if (self.cdVolumeURL && [faixa.path hasPrefix:self.cdVolumeURL.path]) return;
+    __weak typeof(self) fraco = self;
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+        BOOL danificado = !tocou;
+        if (!danificado) {
+            NSData *d = dados ?: [NSData dataWithContentsOfURL:faixa options:NSDataReadingMappedIfSafe error:NULL];
+            danificado = d && !ZPFormatoReconheceSeSemTipo(d);
+        }
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [fraco avisarFicheiroDanificado:faixa roteiro:roteiro tocou:tocou danificado:danificado];
+        });
+    });
+}
+
+// Um aviso por ficheiro: os caminhos avisados ficam nas preferências e saem de
+// lá quando o ficheiro volta a estar bem (os roteiros mantêm a data, por isso
+// conta o caminho e não a data).
+- (void)avisarFicheiroDanificado:(NSURL *)faixa roteiro:(NSString *)roteiro tocou:(BOOL)tocou danificado:(BOOL)danificado {
+    NSUserDefaults *pref = [NSUserDefaults standardUserDefaults];
+    NSMutableArray<NSString *> *avisados = [([pref stringArrayForKey:kZPFicheirosDanificadosAvisados] ?: @[]) mutableCopy];
+    NSString *caminho = faixa.path;
+    if (!danificado) {
+        if ([avisados containsObject:caminho]) {
+            [avisados removeObject:caminho];
+            [pref setObject:avisados forKey:kZPFicheirosDanificadosAvisados];
+        }
+        return;
+    }
+    if ([avisados containsObject:caminho]) return;
+    [avisados addObject:caminho];
+    [pref setObject:avisados forKey:kZPFicheirosDanificadosAvisados];
+
+    NSString *pasta = caminho.stringByDeletingLastPathComponent.stringByAbbreviatingWithTildeInPath;
+    UNMutableNotificationContent *conteudo = [[UNMutableNotificationContent alloc] init];
+    conteudo.sound = [UNNotificationSound defaultSound];   // se estiver ligado nos Ajustes do Sistema
+    conteudo.title = [NSString stringWithFormat:NSLocalizedString(tocou ? @"damaged_file_title" : @"unplayable_file_title",
+                                                                  @"Ficheiro danificado / Não foi possível tocar: %@"),
+                      caminho.lastPathComponent];
+    conteudo.body = roteiro
+        ? [NSString stringWithFormat:NSLocalizedString(@"damaged_file_body_script", @"Na pasta %@, corre %@."), pasta, roteiro]
+        : [NSString stringWithFormat:NSLocalizedString(@"damaged_file_body", @"Ver o ficheiro em %@."), pasta];
+    conteudo.userInfo = @{ @"ficheiro": caminho };
+    // Um identificador por ficheiro: dois avisos seguidos não se substituem.
+    UNNotificationRequest *pedido = [UNNotificationRequest requestWithIdentifier:[@"FicheiroDanificado:" stringByAppendingString:caminho]
+                                                                         content:conteudo
+                                                                         trigger:nil];
+    [[UNUserNotificationCenter currentNotificationCenter] addNotificationRequest:pedido withCompletionHandler:nil];
 }
 
 // Start updating the progress bar every second

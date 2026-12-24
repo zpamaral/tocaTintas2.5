@@ -30,4 +30,16 @@ NS_ASSUME_NONNULL_BEGIN
 // A saída do sistema é Bluetooth (AirPods e afins)?
 BOOL ZPSaidaEBluetooth(void);
 
+// O tipo de ficheiro de uma extensão («mp3», «m4a»…), para o -initWithData:
+// fileTypeHint:error: dos dois leitores; nil se não estiver na tabela. Sem ele,
+// o AVAudioPlayer adivinha o formato pelos primeiros bytes, e um MP3 com lixo
+// entre a etiqueta ID3 e o primeiro quadro não se reconhece (2026-12-24,
+// Rabbit in the Moon: a passagem de faixa encravava).
+AVFileType _Nullable ZPTipoDoFicheiroDeAudio(NSString *extensao);
+
+// O AudioFile reconhece o formato destes bytes sem que se lhe diga o tipo? Um
+// NÃO é um ficheiro que só toca graças ao tipo declarado (lixo depois da
+// etiqueta, contentor torto): o tocaTintas avisa, com o roteiro que o arranja.
+BOOL ZPFormatoReconheceSeSemTipo(NSData *dados);
+
 NS_ASSUME_NONNULL_END

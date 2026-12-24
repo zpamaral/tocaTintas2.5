@@ -336,3 +336,7 @@
 "cd_col_format" = "Formato";
 "cd_loss" = "Extracção";
 "accuraterip_partial_title" = "AccurateRip e CTDB: extracção por confirmar";
+"damaged_file_title" = "Ficheiro danificado: %@";
+"unplayable_file_title" = "Não foi possível tocar: %@";
+"damaged_file_body_script" = "Na pasta %@, corre %@.";
+"damaged_file_body" = "Ver o ficheiro em %@.";

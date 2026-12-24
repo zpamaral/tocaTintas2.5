@@ -336,3 +336,7 @@
 "cd_col_format" = "Format";
 "cd_loss" = "Extraction";
 "accuraterip_partial_title" = "AccurateRip and CTDB: rip needs checking";
+"damaged_file_title" = "Damaged file: %@";
+"unplayable_file_title" = "Could not play: %@";
+"damaged_file_body_script" = "In the folder %@, run %@.";
+"damaged_file_body" = "Check the file in %@.";
