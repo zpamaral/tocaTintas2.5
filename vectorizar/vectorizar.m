@@ -1094,6 +1094,18 @@ static int ZPModoEstacao(NSString *base, NSString *semente, NSUInteger quantas, 
         [faixas addObject:@[ZPTexto(s, 0), ZPTexto(s, 2), ZPTexto(s, 3), ZPTexto(s, 4), ZPTexto(s, 5)]];
     }
     sqlite3_finalize(s);
+    // As faixas do Música cuja música já tem ficheiro, pela ligação de agora: o
+    // mapa guarda a música do dia em que a faixa lá entrou, e um álbum gravado
+    // ou comprado depois deixava a versão do Música a concorrer com o FLAC, que
+    // muitas vezes perdia no filtro dos títulos (2026-12-24, 23 dos Blonde
+    // Redhead: 306 faixas em 39 álbuns).
+    NSMutableSet<NSString *> *comFicheiro = [NSMutableSet set];
+    if (sqlite3_prepare_v2(db, "SELECT x.pid FROM faixas_musica x WHERE x.pid NOT LIKE 'catalogo:%'"
+                               " AND EXISTS (SELECT 1 FROM ficheiros f WHERE f.musica = x.musica AND f.caminho IS NOT NULL)",
+                           -1, &s, NULL) == SQLITE_OK) {
+        while (sqlite3_step(s) == SQLITE_ROW) [comFicheiro addObject:ZPTexto(s, 0).uppercaseString];
+    }
+    sqlite3_finalize(s);
     sqlite3_close(db);
 
     // As do mapa, na mesma lista: o «caminho» delas é «musica:<pid>».
@@ -1113,11 +1125,13 @@ static int ZPModoEstacao(NSString *base, NSString *semente, NSUInteger quantas, 
         sqlite3_bind_text(s, 1, kModeloDoExcerto, -1, SQLITE_STATIC);
         while (sqlite3_step(s) == SQLITE_ROW) {
             if (sqlite3_column_bytes(s, 1) != kBytesDaAssinatura) continue;
+            // «musica:<pid>», e depois de uma tabulação o nome a mostrar. A
+            // semente fica, mesmo com ficheiro: é por ela que se sabe quem é.
+            NSString *pid = [@"musica:" stringByAppendingString:ZPTexto(s, 0)];
+            if ([comFicheiro containsObject:ZPTexto(s, 0).uppercaseString] && ![pid isEqualToString:semente]) continue;
             float um[kDimensao];
             ZPAssinaturaParaVector(sqlite3_column_blob(s, 1), um);
             [vectores appendBytes:um length:sizeof(um)];
-            // «musica:<pid>», e depois de uma tabulação o nome a mostrar.
-            NSString *pid = [@"musica:" stringByAppendingString:ZPTexto(s, 0)];
             if (ZPTexto(s, 5).length) generoNoMusica[pid] = ZPTexto(s, 5);
             NSString *linha = [NSString stringWithFormat:@"%@\t%@ — %@", pid, ZPTexto(s, 2), ZPTexto(s, 4)];
             [faixas addObject:@[pid, ZPTexto(s, 2), ZPTexto(s, 3), ZPTexto(s, 4), linha]];
