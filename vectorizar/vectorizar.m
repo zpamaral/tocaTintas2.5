@@ -1094,11 +1094,13 @@ static int ZPModoEstacao(NSString *base, NSString *semente, NSUInteger quantas, 
         [faixas addObject:@[ZPTexto(s, 0), ZPTexto(s, 2), ZPTexto(s, 3), ZPTexto(s, 4), ZPTexto(s, 5)]];
     }
     sqlite3_finalize(s);
-    // As faixas do Música cuja música já tem ficheiro, pela ligação de agora: o
-    // mapa guarda a música do dia em que a faixa lá entrou, e um álbum gravado
-    // ou comprado depois deixava a versão do Música a concorrer com o FLAC, que
-    // muitas vezes perdia no filtro dos títulos (2026-12-24, 23 dos Blonde
-    // Redhead: 306 faixas em 39 álbuns).
+    // Uma canção que há em ficheiro não entra pela versão do Música (2026-12-24,
+    // 23 dos Blonde Redhead: a do Música concorria com o FLAC e muitas vezes
+    // ganhava no filtro dos títulos). Vale a ligação de agora: o mapa guarda a
+    // música do dia em que a faixa lá entrou, e um álbum gravado ou comprado
+    // depois religa as faixas do Música aos ficheiros sem mudar o mapa. A
+    // versão do Música noutro álbum (reedição, colectânea, ao vivo) fica ligada
+    // à sua música, por decisão, e continua a entrar.
     NSMutableSet<NSString *> *comFicheiro = [NSMutableSet set];
     if (sqlite3_prepare_v2(db, "SELECT x.pid FROM faixas_musica x WHERE x.pid NOT LIKE 'catalogo:%'"
                                " AND EXISTS (SELECT 1 FROM ficheiros f WHERE f.musica = x.musica AND f.caminho IS NOT NULL)",
