@@ -36,6 +36,7 @@ SOFTWARE.
 #import <AudioToolbox/AudioToolbox.h>
 #import <CoreMotion/CoreMotion.h>
 #import <mach/mach_time.h>
+#import <libproc.h>
 
 NSString * const kZPAudioCaptureWarningNotification = @"ZPAudioCaptureWarning";
 NSString * const kZPAudioCaptureProcessedNotification = @"ZPAudioCaptureProcessed";
@@ -328,10 +329,31 @@ NSDate *ZPMusicPlayedDate(NSString *pid) {
 // dois segundos é porque o pedido bloqueia o thread principal, e o de omissão
 // dos Apple Events é de uns dois minutos: um Música encravado congelava o
 // tocaTintas.
+//
+// A lista de aplicações do macOS chega a vir vazia por um instante, com o
+// Música aberto e a tocar (2026-12-29, no segundo em que o actualizador do Zoom
+// se fechou). Tomada por «fechado», a lista largava o Música a 11 s do fim da
+// faixa e a estação encravava. Por isso guarda-se o último processo visto: se
+// ainda for o Música, a lista vazia é falta de resposta (nil), e não «stopped».
+static BOOL ZPProcessoEOMusica(pid_t pid) {
+    char caminho[PROC_PIDPATHINFO_MAXSIZE];
+    if (pid <= 0 || proc_pidpath(pid, caminho, sizeof(caminho)) <= 0) return NO;
+    return [@(caminho) hasSuffix:@"/Music.app/Contents/MacOS/Music"];
+}
+
 NSDictionary *ZPMusicNowPlaying(void) {
-    if ([NSRunningApplication runningApplicationsWithBundleIdentifier:@"com.apple.Music"].count == 0) {
+    static pid_t ultimoProcesso;
+    NSRunningApplication *musica =
+        [NSRunningApplication runningApplicationsWithBundleIdentifier:@"com.apple.Music"].firstObject;
+    if (!musica) {
+        if (ZPProcessoEOMusica(ultimoProcesso)) {
+            NSLog(@"[Música na janela] O macOS não listou o Música, mas o processo %d continua vivo.", ultimoProcesso);
+            return nil;
+        }
+        ultimoProcesso = 0;
         return @{ @"estado": @"stopped" };
     }
+    ultimoProcesso = musica.processIdentifier;
     static NSAppleScript *pergunta;
     if (!pergunta) {
         pergunta = [[NSAppleScript alloc] initWithSource:
