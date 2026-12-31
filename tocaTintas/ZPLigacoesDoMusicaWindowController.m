@@ -849,10 +849,12 @@ static NSString *ZPLMPercentagem(NSDictionary *som) {
                 return;
             case ZPLMSomIgual: {
                 titulo = NSLocalizedString(@"music_links_sound_same", @"Pelo som: a mesma gravação");
-                resto = c[@"caminho"]
-                    ? [NSString stringWithFormat:NSLocalizedString(@"music_links_sound_same_file", @" — o excerto da loja está no ficheiro, aos %@ (%@ de diferença)."),
-                       ZPLMDuracao(@(MAX(0.0, [som[@"aos"] doubleValue]))), ZPLMPercentagem(som)]
-                    : [NSString stringWithFormat:NSLocalizedString(@"music_links_sound_same_previews", @" — os excertos da loja das duas coincidem (%@ de diferença)."), ZPLMPercentagem(som)];
+                double aos = [som[@"aos"] doubleValue];
+                resto = !c[@"caminho"]
+                    ? [NSString stringWithFormat:NSLocalizedString(@"music_links_sound_same_previews", @" — as amostras da loja das duas coincidem (diferença: %@ — até 15%% poderá ser a mesma)."), ZPLMPercentagem(som)]
+                    : aos < 1.0
+                    ? [NSString stringWithFormat:NSLocalizedString(@"music_links_sound_same_start", @" — a amostra da loja coincide com o princípio do ficheiro (diferença: %@ — até 15%% poderá ser a mesma)."), ZPLMPercentagem(som)]
+                    : [NSString stringWithFormat:NSLocalizedString(@"music_links_sound_same_file", @" — a amostra da loja coincide com o ficheiro a partir de %@ (diferença: %@ — até 15%% poderá ser a mesma)."), ZPLMDuracao(@(aos)), ZPLMPercentagem(som)];
                 // O excerto pode ser igual em montagens diferentes: a duração é que as separa.
                 if (fabs([c[@"dif_duracao"] doubleValue]) > 3.0) {
                     resto = [resto stringByAppendingString:NSLocalizedString(@"music_links_sound_same_length_differs", @" Como a duração difere, pode ser uma versão encurtada ou alongada dela.")];
@@ -861,20 +863,20 @@ static NSString *ZPLMPercentagem(NSDictionary *som) {
             }
             case ZPLMSomDiferente:
                 titulo = NSLocalizedString(@"music_links_sound_other", @"Pelo som: outra gravação");
-                resto = [NSString stringWithFormat:NSLocalizedString(@"music_links_sound_other_why", @" — o excerto da loja não se encontra no ficheiro (%@ de diferença no ponto mais parecido)."), ZPLMPercentagem(som)];
+                resto = [NSString stringWithFormat:NSLocalizedString(@"music_links_sound_other_why", @" — a amostra da loja não se encontra no ficheiro (diferença no ponto mais parecido: %@ — a partir de 35%% será outra)."), ZPLMPercentagem(som)];
                 break;
             case ZPLMSomDuvida:
                 titulo = NSLocalizedString(@"music_links_sound_unsure", @"Pelo som: sem conclusão");
-                resto = [NSString stringWithFormat:NSLocalizedString(@"music_links_sound_unsure_why", @" — %@ de diferença no ponto mais parecido: é muito para ser a mesma gravação e pouco para ser outra."), ZPLMPercentagem(som)];
+                resto = [NSString stringWithFormat:NSLocalizedString(@"music_links_sound_unsure_why", @" — a diferença no ponto mais parecido é de %@: é muito para ser a mesma gravação (até 15%%) e pouco para ser outra (a partir de 35%%)."), ZPLMPercentagem(som)];
                 break;
             default: {
                 titulo = NSLocalizedString(@"music_links_sound_none", @"Pelo som: sem comparação");
                 ZPLMSom e = estado(c);
-                resto = e == ZPLMSomSemExcerto ? NSLocalizedString(@"music_links_sound_no_preview", @" — não obtive da loja um excerto da faixa do Música.")
-                      : e == ZPLMSomSemExcertoDela ? NSLocalizedString(@"music_links_sound_no_candidate", @" — a candidata não tem ficheiro, e não obtive da loja um excerto dela.")
-                      : e == ZPLMSomOutrasPartes ? NSLocalizedString(@"music_links_sound_other_parts", @" — sem ficheiro, só há os excertos da loja, e não coincidem: podem ser de partes diferentes da mesma gravação.")
-                      : e == ZPLMSomMesmoExcerto ? NSLocalizedString(@"music_links_sound_same_preview", @" — sem ficheiro da candidata, a loja só tem um excerto para as duas.")
-                      : e == ZPLMSomFicheiroCurto ? NSLocalizedString(@"music_links_sound_too_short", @" — o ficheiro da candidata é mais curto do que o excerto da loja.")
+                resto = e == ZPLMSomSemExcerto ? NSLocalizedString(@"music_links_sound_no_preview", @" — não obtive da loja uma amostra da faixa do Música.")
+                      : e == ZPLMSomSemExcertoDela ? NSLocalizedString(@"music_links_sound_no_candidate", @" — a candidata não tem ficheiro, e não obtive da loja uma amostra dela.")
+                      : e == ZPLMSomOutrasPartes ? NSLocalizedString(@"music_links_sound_other_parts", @" — sem ficheiro, só há as amostras da loja, e não coincidem: podem ser de partes diferentes da mesma gravação.")
+                      : e == ZPLMSomMesmoExcerto ? NSLocalizedString(@"music_links_sound_same_preview", @" — sem ficheiro da candidata, a loja só tem uma amostra para as duas.")
+                      : e == ZPLMSomFicheiroCurto ? NSLocalizedString(@"music_links_sound_too_short", @" — o ficheiro da candidata é mais curto do que a amostra da loja.")
                       : NSLocalizedString(@"music_links_sound_unreadable", @" — o macOS não lê o ficheiro da candidata.");
             }
         }

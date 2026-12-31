@@ -13,7 +13,7 @@ menu Ajuda usa hoje, e o antigo, LSM).
 
 Corre-se depois de mudar o manual; o livro sai em ../tocaTintas.help, que é o
 que vai para dentro da aplicação. No fim, o manual e as imagens são publicados
-no servidor, /Volumes/amaral-1/Sites/tocaTintas/ (ou /Volumes/amaral)
+no servidor, /Volumes/Pushka/Users/amaral/Sites/tocaTintas/
 (https://sim.zpsou.eu/~amaral/tocaTintas/), só os que mudaram; com o servidor
 desmontado, o livro sai na mesma e o script diz que não publicou. Até 2026-11 a
 cópia que mandava era a do servidor. Depois de substituir o livro, o macOS pode
@@ -36,10 +36,12 @@ LINGUA = 'pt-PT'
 IDENTIFICADOR = 'JPSdA.tocaTintas.help'
 TITULO = 'Ajuda do tocaTintas'
 SITIO = 'https://sim.zpsou.eu/~amaral/'
-# O servidor monta-se como /Volumes/amaral-1 quando o disco da fonoteca, que também
-# se chama «amaral», já está montado, e como /Volumes/amaral quando não está. É o
-# que tem o manual em Sites/tocaTintas; com os dois montados, o amaral-1.
-SERVIDORES = [Path('/Volumes/amaral-1/Sites/tocaTintas'), Path('/Volumes/amaral/Sites/tocaTintas')]
+# O disco do servidor monta-se em /Volumes/Pushka. Os outros dois são os da pasta do
+# utilizador, quando é só ela que se monta: amaral-1 se o disco da fonoteca, que
+# também se chama «amaral», já lá estiver, e amaral se não. Vale o primeiro que
+# tenha o manual.
+SERVIDORES = [Path('/Volumes/Pushka/Users/amaral/Sites/tocaTintas'),
+              Path('/Volumes/amaral-1/Sites/tocaTintas'), Path('/Volumes/amaral/Sites/tocaTintas')]
 SERVIDOR = next((s for s in SERVIDORES if (s / 'tocaTintas.html').is_file()), SERVIDORES[0])
 
 # As três primeiras secções são a apresentação: vão juntas para a página de entrada.
