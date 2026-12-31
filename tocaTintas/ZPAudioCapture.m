@@ -28,6 +28,7 @@ SOFTWARE.
 #import "ZPAudioCapture.h"
 #import "PreferencesWindowController.h"
 #import "ZPPosGravacao.h"
+#import "ZPTampaoAtrasado.h"
 #import <AppKit/AppKit.h>
 #import <AVFoundation/AVFoundation.h>
 #import <CoreAudio/CoreAudio.h>
@@ -530,6 +531,8 @@ static void ZPPublicarEstadoDaGrelha(ZPEstadoDaGrelha estado);   // com o vigia 
     // O som perdido (ver -registarTempo:host:tramas:). Também só na ioQueue.
     NSMutableArray<NSDictionary *> *_perdas;
     long long _tramasPerdidas;
+    ZPTampaoAtrasado *_tampao;  // ver -registarRepetidas:tramas:
+    NSMutableArray<NSDictionary *> *_repetidas;
     BOOL _haTempo;              // já chegou um bloco com tempo
     double _proximoTempo;       // o tempo em amostras esperado no bloco seguinte, ou < 0
     uint64_t _proximoHost;      // o tempo do anfitrião esperado, ou 0
@@ -603,6 +606,9 @@ static void ZPPublicarEstadoDaGrelha(ZPEstadoDaGrelha estado);   // com o vigia 
         self->_inicioDoSilencio = 0;
         self->_emSilencio = YES;   // o ficheiro começa sem som
         self->_perdas = [NSMutableArray array];
+        self->_repetidas = [NSMutableArray array];
+        free(self->_tampao);
+        self->_tampao = calloc(1, sizeof(ZPTampaoAtrasado));
         self->_capas = [NSMutableDictionary dictionary];
         self->_tramasPerdidas = 0;
         self->_haTempo = NO;
@@ -892,6 +898,27 @@ static NSURL *ZPFicheiroDaTOC(NSURL *wav) {
     _proximoHost = host ? host + [AVAudioTime hostTimeForSeconds:tramas / frequencia] : 0;
 }
 
+// Som atrasado no BlackHole (ver ZPTampaoAtrasado.h): um pedaço do som de há
+// 16384 tramas no lugar do que devia lá estar. Dá amarelo, como o som perdido.
+// Chamada antes de o bloco somar a recordDataBytes, como -registarSilencios:.
+- (void)registarRepetidas:(const float *)par tramas:(UInt32)tramas {
+    if (!_tampao) return;
+    const unsigned long long base = self.recordDataBytes / (2 * sizeof(float));
+    for (UInt32 i = 0; i < tramas; ++i) {
+        const uint64_t n = ZPVerRepetida(_tampao, par + 2*i);
+        if (_tampao->seguidas == kZPRepetidasMinimo && _grelha.estado == ZPEstadoDaGrelhaBitExacta) {
+            // O laranja fica, como em -registarTempo:.
+            _grelha.estado = ZPEstadoDaGrelhaHouveFalhas;
+            ZPPublicarEstadoDaGrelha(ZPEstadoDaGrelhaHouveFalhas);
+        }
+        if (!n) continue;
+        const unsigned long long trama = base + i - n;
+        [_repetidas addObject:@{ @"trama": @(trama), @"tramas": @(n) }];
+        NSLog(@"[Audio Capture] Som atrasado no BlackHole: %llu tramas repetidas aos %.3f s do ficheiro.",
+              (unsigned long long)n, trama / self.recordSampleRate);
+    }
+}
+
 - (void)guardarCapa:(NSData *)capa doAlbum:(NSString *)album {
     if (!self.isRecording || !capa.length || !album) return;
     dispatch_async(self.ioQueue, ^{
@@ -993,6 +1020,7 @@ static NSURL *ZPFicheiroDaTOC(NSURL *wav) {
         @"posicoes":   _posicoes ?: @[],
         @"perdas":     _perdas ?: @[],
         @"tramasPerdidas": @(_tramasPerdidas),
+        @"repetidas":  _repetidas ?: @[],
         @"capas":      [self escreverCapas],
     };
     NSError *erro = nil;
@@ -1408,7 +1436,8 @@ static OSStatus ZPIOProcMusica(AudioObjectID dispositivo, const AudioTimeStamp *
 //
 //   bit-exacta              nada fora da grelha até agora           vermelho
 //   houve falhas            algumas tramas fora, ou esteve mal       amarelo
-//                           e já não está, ou perdeu-se som
+//                           e já não está, ou perdeu-se som,
+//                           ou veio repetido (ZPTampaoAtrasado.h)
 //   mal                     mais de metade da janela fora            laranja
 //
 // O amarelo não volta a vermelho: quer dizer que há um pedaço do ficheiro que
@@ -1666,6 +1695,7 @@ static void ZPPublicarEstadoDaGrelha(ZPEstadoDaGrelha estado) {
             UInt32 tramas = (UInt32)(floatData.length / (2 * sizeof(float)));
             [strongSelf registarTempo:tempo host:host tramas:tramasDeEntrada frequencia:frequenciaDeEntrada];
             [strongSelf registarSilencios:floatData.bytes tramas:tramas];
+            [strongSelf registarRepetidas:floatData.bytes tramas:tramas];
             strongSelf.recordDataBytes += floatData.length;
             [strongSelf vigiarGrelha:floatData.bytes tramas:tramas];
         });
@@ -1682,6 +1712,7 @@ static void ZPPublicarEstadoDaGrelha(ZPEstadoDaGrelha estado) {
     if (_engineConfigObserver) {
         [[NSNotificationCenter defaultCenter] removeObserver:_engineConfigObserver];
     }
+    free(_tampao);
 }
 
 @end

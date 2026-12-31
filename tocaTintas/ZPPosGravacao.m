@@ -11,6 +11,7 @@
 
 #import "ZPPosGravacao.h"
 #import "ZPCatalogoDaApple.h"
+#import "ZPTampaoAtrasado.h"
 #import <AppKit/AppKit.h>
 #include <FLAC/metadata.h>
 #include <FLAC/stream_decoder.h>
@@ -2490,6 +2491,16 @@ NSString *ZPProcessarGravacaoAgora(NSURL *wav, NSURL *raiz, NSArray<NSURL *> **p
     }
     free(buf);
 
+    // 5c. Som atrasado no BlackHole (ver ZPTampaoAtrasado.h). Procura-se no WAV
+    // e não na TOC, para servir também às gravações de antes de haver o vigia.
+    NSMutableArray<NSArray<NSNumber *> *> *repetidas = [NSMutableArray array];   // @[trama, tramas]
+    ZPTampaoAtrasado *tampao = calloc(1, sizeof(ZPTampaoAtrasado));
+    for (long long i = 0; tampao && i < g.n; ++i) {
+        const uint64_t n = ZPVerRepetida(tampao, g.x + 2*i);
+        if (n) [repetidas addObject:@[ @(i - (long long)n), @(n) ]];
+    }
+    free(tampao);
+
     // 6. Por álbum: profundidade, ReplayGain, capa, etiquetas, FLAC.
     NSMutableArray<NSURL *> *pastas = [NSMutableArray array];
     NSMutableArray<NSString *> *resumos = [NSMutableArray array];
@@ -2600,7 +2611,7 @@ NSString *ZPProcessarGravacaoAgora(NSURL *wav, NSURL *raiz, NSArray<NSURL *> **p
                         notaDoRuido, notaDoGanho, notaDaCapa]];
         if (a[@"accuraterip"]) [rel addObject:a[@"accuraterip"]];
 
-        NSUInteger escritas = 0;
+        NSUInteger escritas = 0, comRepetidas = 0;
         for (NSUInteger i = 0; i < todas.count; ++i) {
             NSMutableDictionary *f = todas[i];
             NSDictionary *m = f[@"marca"], *t = f[@"catalogo"], *mt = f[@"mb"];
@@ -2694,6 +2705,15 @@ NSString *ZPProcessarGravacaoAgora(NSURL *wav, NSURL *raiz, NSArray<NSURL *> **p
             if ([f[@"naRampa"] longLongValue] > 0) {
                 grelha = [grelha stringByAppendingFormat:@" (mais %@ numa rampa que ficou como está)", f[@"naRampa"]];
             }
+            BOOL falhou = NO;
+            for (NSArray<NSNumber *> *r in repetidas) {
+                const long long onde = r[0].longLongValue;
+                if (onde + r[1].longLongValue <= ini || onde >= fim) continue;
+                falhou = YES;
+                grelha = [grelha stringByAppendingFormat:@"; ❗ som atrasado no BlackHole aos %@ da faixa, %@ tramas repetidas: convém gravá-la outra vez",
+                          ZPTempo(MAX(onde - ini, 0LL), g.taxa), r[1]];
+            }
+            if (falhou) ++comRepetidas;
             NSString *ganhoDaFaixa = sonoridade > kZPSemSonoridade ? [NSString stringWithFormat:@"%+.2f dB", ganho] : @"sem ReplayGain de faixa";
             [rel addObject:[NSString stringWithFormat:@"  %@  %@ a %@ (%@)  %@; %@; %@%@",
                             [caminho substringFromIndex:pasta.path.length + 1], ZPTempo(ini, g.taxa), ZPTempo(fim, g.taxa), ZPTempo(fim - ini, g.taxa),
@@ -2704,7 +2724,9 @@ NSString *ZPProcessarGravacaoAgora(NSURL *wav, NSURL *raiz, NSArray<NSURL *> **p
         for (NSMutableDictionary *f in inteiras) if (!f[@"catalogo"] && !f[@"mb"]) duracoesDoMusica = YES;
         if (duracoesDoMusica) [rel addObject:@"Há faixas sem catálogo nem MusicBrainz: cortadas nas marcas do Música (±0,1 s), ou nos silêncios junto a elas. Convém rever essas fronteiras."];
         [resumos addObject:[NSString stringWithFormat:@"%@ — %@: %lu de %lu faixas, %@%@", artistaDoAlbum, nomeDoAlbum,
-                            (unsigned long)escritas, (unsigned long)todas.count, bits, exacto ? @", bit-exacto" : @", não bit-exacto"]];
+                            (unsigned long)escritas, (unsigned long)todas.count, bits,
+                            comRepetidas ? [NSString stringWithFormat:@", ❗ %lu com som atrasado no BlackHole", (unsigned long)comRepetidas]
+                            : exacto ? @", bit-exacto" : @", não bit-exacto"]];
     }
 
     if (notasDasRampas.count) {
