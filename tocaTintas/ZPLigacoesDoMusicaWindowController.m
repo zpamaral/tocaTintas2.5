@@ -31,6 +31,8 @@ SOFTWARE.
 #import "ZPCatalogoDaApple.h"
 #import "ZPCelulaDeTexto.h"   // o texto centrado nas riscas
 #include <sqlite3.h>
+#include <chromaprint.h>   // libchromaprint.a, em tocaTintas.xcodeproj/Frameworks
+@import Accelerate;         // a transformada de Fourier que ela usa
 
 // O critério com que o sincronizar encontrou a candidata: só aqui, quando a
 // única é de outra duração, a sugestão é «Nenhuma» — o mesmo título com mais de
@@ -85,6 +87,73 @@ static ZPLMParecer ZPLMParecerDe(NSDictionary *caso, NSDictionary *candidata) {
     if (d > 3.0 || ![ZPLMChave(m1) isEqualToString:ZPLMChave(m2)]) return ZPLMPorOuvir;
     return [ZPLMChave(r1) isEqualToString:ZPLMChave(r2)] ? ZPLMMesma : ZPLMMesmaRemasterizada;
 }
+
+#pragma mark - O som
+
+// A impressão acústica (Chromaprint): um inteiro de 32 bits por cada ~0,12 s. Na
+// mesma gravação, noutra masterização ou noutro formato, muda uma pequena parte
+// dos bits; entre gravações diferentes, perto de metade. Calcula-se neste Mac, e
+// não se consulta o AcoustID, que precisa da faixa inteira: do Música só há o
+// excerto de 30 s da loja, que se procura ao longo do ficheiro da candidata.
+static const double ZPSomIgual = 0.15;      // até aqui é a mesma gravação
+static const double ZPSomDiferente = 0.35;  // daqui para cima é outra
+static const double ZPSomSobreposicao = 10.0;   // segundos que dois excertos têm de partilhar
+
+// A impressão de um ficheiro inteiro, e quantos segundos vale cada elemento dela;
+// nil se o macOS não o ler.
+static NSData *ZPLMImpressaoDe(NSURL *ficheiro, double *segundos) {
+    AVAudioFile *a = [[AVAudioFile alloc] initForReading:ficheiro commonFormat:AVAudioPCMFormatInt16 interleaved:YES error:NULL];
+    if (!a) return nil;
+    int canais = (int)a.processingFormat.channelCount;
+    AVAudioPCMBuffer *b = [[AVAudioPCMBuffer alloc] initWithPCMFormat:a.processingFormat frameCapacity:65536];
+    ChromaprintContext *c = chromaprint_new(CHROMAPRINT_ALGORITHM_DEFAULT);
+    BOOL ok = b && c && chromaprint_start(c, (int)a.processingFormat.sampleRate, canais);
+    while (ok && a.framePosition < a.length) {
+        ok = [a readIntoBuffer:b error:NULL];
+        if (!ok || b.frameLength == 0) break;
+        ok = chromaprint_feed(c, b.int16ChannelData[0], (int)b.frameLength * canais);
+    }
+    NSData *d = nil;
+    uint32_t *x = NULL;
+    int n = 0;
+    if (ok && chromaprint_finish(c) && chromaprint_get_raw_fingerprint(c, &x, &n)) {
+        if (n > 0) d = [NSData dataWithBytes:x length:(NSUInteger)n * sizeof(uint32_t)];
+        chromaprint_dealloc(x);
+        *segundos = (double)chromaprint_get_item_duration(c) / chromaprint_get_sample_rate(c);
+    }
+    if (c) chromaprint_free(c);
+    return d;
+}
+
+// A menor fracção de bits diferentes entre as duas impressões, em todos os
+// alinhamentos com pelo menos «minimo» elementos em comum; «onde» é o elemento de
+// «longa» em que «curta» começa (negativo se começar antes). -1 se não chegam.
+static double ZPLMDiferencaDoSom(NSData *curta, NSData *longa, NSInteger minimo, NSInteger *onde) {
+    const uint32_t *a = curta.bytes, *b = longa.bytes;
+    NSInteger na = (NSInteger)(curta.length / sizeof(uint32_t)), nb = (NSInteger)(longa.length / sizeof(uint32_t));
+    double melhor = -1.0;
+    if (minimo < 1) return melhor;
+    for (NSInteger d = minimo - na; d <= nb - minimo; ++d) {
+        NSInteger de = MAX(0, -d), ate = MIN(na, nb - d);
+        if (ate - de < minimo) continue;
+        NSInteger bits = 0;
+        for (NSInteger i = de; i < ate; ++i) bits += __builtin_popcount(a[i] ^ b[i + d]);
+        double x = (double)bits / (32.0 * (ate - de));
+        if (melhor < 0 || x < melhor) { melhor = x; if (onde) *onde = d; }
+    }
+    return melhor;
+}
+
+// O que o som diz de um par (a faixa do Música e uma candidata).
+typedef NS_ENUM(NSInteger, ZPLMSom) {
+    ZPLMSomAComparar, ZPLMSomIgual, ZPLMSomDiferente, ZPLMSomDuvida,
+    ZPLMSomSemExcerto,          // a loja não deu o excerto da faixa do Música
+    ZPLMSomSemExcertoDela,      // nem ficheiro nem excerto da candidata
+    ZPLMSomOutrasPartes,        // dois excertos sem parte comum reconhecível: não prova nada
+    ZPLMSomMesmoExcerto,        // a loja só tem um excerto para as duas
+    ZPLMSomFicheiroCurto,       // o ficheiro é mais curto do que o excerto
+    ZPLMSomIlegivel
+};
 
 #pragma mark - SQLite
 
@@ -163,6 +232,11 @@ static NSString *ZPLMDuracao(id segundos) {
 // pid → número da faixa no álbum, pedido ao catálogo da Apple quando o Música dá
 // 0 (as faixas do catálogo); @"" enquanto se espera ou se a loja não o tem.
 @property (nonatomic, strong) NSMutableDictionary<NSString *, NSString *> *numerosDaLoja;
+// O que o som diz de cada par já comparado: chave do par → @{ estado, dif, aos }.
+@property (nonatomic, strong) NSMutableDictionary<NSString *, NSDictionary *> *sons;
+// Os excertos da loja já pedidos: chave da faixa → @{ som, passo, endereco }.
+@property (nonatomic, strong) NSMutableDictionary<NSString *, NSDictionary *> *excertos;
+@property (nonatomic, strong) dispatch_queue_t filaDoSom;   // um ficheiro de cada vez
 @property (nonatomic, strong) NSButton *botaoOuvirMusica;
 @property (nonatomic, strong) NSButton *botaoOuvir;
 @property (nonatomic, strong) NSButton *botaoAlbum;
@@ -191,6 +265,10 @@ static NSString *ZPLMDuracao(id segundos) {
     _fila = dispatch_queue_create("tocaTintas.ligacoesDoMusica", DISPATCH_QUEUE_SERIAL);
     _casos = @[]; _casosVisiveis = @[]; _candidatas = @{};
     _numerosDaLoja = [NSMutableDictionary dictionary];
+    _sons = [NSMutableDictionary dictionary];
+    _excertos = [NSMutableDictionary dictionary];
+    _filaDoSom = dispatch_queue_create("tocaTintas.ligacoesDoMusica.som",
+                                       dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL, QOS_CLASS_USER_INITIATED, 0));
     janela.title = NSLocalizedString(@"music_links_title", @"Ligar faixas do Música");
     janela.minSize = NSMakeSize(900, 580);
     janela.delegate = self;
@@ -692,6 +770,9 @@ static NSString *ZPLMNumero(double x) {
         junta(@"\n", normal);
     }
 
+    // O que o som diz, para a escolha que está à vista.
+    [self juntarOSomDe:caso candidata:c candidatas:cs com:junta forte:forte normal:normal fraco:fraco];
+
     // 2. As duas faixas, na grelha.
     NSString *(^numero)(NSDictionary *) = ^NSString *(NSDictionary *f) {
         NSInteger n = [f[@"faixa"] integerValue];
@@ -736,6 +817,185 @@ static NSString *ZPLMNumero(double x) {
     junta(consequencia, normal);
     if (self.aviso.length) { junta(@"\n", normal); junta(self.aviso, fraco); }
     self.comparacao.attributedStringValue = t;
+}
+
+#pragma mark - O que o som diz
+
+static NSString *ZPLMChaveDoPar(NSDictionary *caso, NSDictionary *c) {
+    return [NSString stringWithFormat:@"%@|%@|%@", caso[@"pid"], c[@"musica"], c[@"caminho"] ?: @""];
+}
+
+static NSString *ZPLMPercentagem(NSDictionary *som) {
+    return [NSString localizedStringWithFormat:@"%.0f%%", 100.0 * [som[@"dif"] doubleValue]];
+}
+
+// A frase do som. Com uma candidata escolhida fala dela; com «Nenhuma» fala de
+// todas, que é o que interessa saber antes de fazer uma entrada nova.
+- (void)juntarOSomDe:(NSDictionary *)caso candidata:(nullable NSDictionary *)c candidatas:(NSArray<NSDictionary *> *)cs
+                 com:(void (^)(NSString *, NSDictionary *))junta forte:(NSDictionary *)forte
+              normal:(NSDictionary *)normal fraco:(NSDictionary *)fraco {
+    if (cs.count == 0) return;
+    [self pedirOSom];
+    ZPLMSom (^estado)(NSDictionary *) = ^ZPLMSom(NSDictionary *x) {
+        return (ZPLMSom)[self.sons[ZPLMChaveDoPar(caso, x)][@"estado"] integerValue];   // sem resposta: a comparar
+    };
+    NSString *titulo = nil, *resto = nil;
+    if (c) {
+        NSDictionary *som = self.sons[ZPLMChaveDoPar(caso, c)];
+        switch (estado(c)) {
+            case ZPLMSomAComparar:
+                junta(NSLocalizedString(@"music_links_sound_working", @"Pelo som: a comparar…"), fraco);
+                junta(@"\n", normal);
+                return;
+            case ZPLMSomIgual: {
+                titulo = NSLocalizedString(@"music_links_sound_same", @"Pelo som: a mesma gravação");
+                resto = c[@"caminho"]
+                    ? [NSString stringWithFormat:NSLocalizedString(@"music_links_sound_same_file", @" — o excerto da loja está no ficheiro, aos %@ (%@ de diferença)."),
+                       ZPLMDuracao(@(MAX(0.0, [som[@"aos"] doubleValue]))), ZPLMPercentagem(som)]
+                    : [NSString stringWithFormat:NSLocalizedString(@"music_links_sound_same_previews", @" — os excertos da loja das duas coincidem (%@ de diferença)."), ZPLMPercentagem(som)];
+                // O excerto pode ser igual em montagens diferentes: a duração é que as separa.
+                if (fabs([c[@"dif_duracao"] doubleValue]) > 3.0) {
+                    resto = [resto stringByAppendingString:NSLocalizedString(@"music_links_sound_same_length_differs", @" Como a duração difere, pode ser uma versão encurtada ou alongada dela.")];
+                }
+                break;
+            }
+            case ZPLMSomDiferente:
+                titulo = NSLocalizedString(@"music_links_sound_other", @"Pelo som: outra gravação");
+                resto = [NSString stringWithFormat:NSLocalizedString(@"music_links_sound_other_why", @" — o excerto da loja não se encontra no ficheiro (%@ de diferença no ponto mais parecido)."), ZPLMPercentagem(som)];
+                break;
+            case ZPLMSomDuvida:
+                titulo = NSLocalizedString(@"music_links_sound_unsure", @"Pelo som: sem conclusão");
+                resto = [NSString stringWithFormat:NSLocalizedString(@"music_links_sound_unsure_why", @" — %@ de diferença no ponto mais parecido: é muito para ser a mesma gravação e pouco para ser outra."), ZPLMPercentagem(som)];
+                break;
+            default: {
+                titulo = NSLocalizedString(@"music_links_sound_none", @"Pelo som: sem comparação");
+                ZPLMSom e = estado(c);
+                resto = e == ZPLMSomSemExcerto ? NSLocalizedString(@"music_links_sound_no_preview", @" — não obtive da loja um excerto da faixa do Música.")
+                      : e == ZPLMSomSemExcertoDela ? NSLocalizedString(@"music_links_sound_no_candidate", @" — a candidata não tem ficheiro, e não obtive da loja um excerto dela.")
+                      : e == ZPLMSomOutrasPartes ? NSLocalizedString(@"music_links_sound_other_parts", @" — sem ficheiro, só há os excertos da loja, e não coincidem: podem ser de partes diferentes da mesma gravação.")
+                      : e == ZPLMSomMesmoExcerto ? NSLocalizedString(@"music_links_sound_same_preview", @" — sem ficheiro da candidata, a loja só tem um excerto para as duas.")
+                      : e == ZPLMSomFicheiroCurto ? NSLocalizedString(@"music_links_sound_too_short", @" — o ficheiro da candidata é mais curto do que o excerto da loja.")
+                      : NSLocalizedString(@"music_links_sound_unreadable", @" — o macOS não lê o ficheiro da candidata.");
+            }
+        }
+    } else {
+        NSDictionary *igual = nil;
+        NSUInteger porSaber = 0, outras = 0;
+        for (NSDictionary *x in cs) {
+            ZPLMSom e = estado(x);
+            if (e == ZPLMSomIgual && !igual) igual = x;
+            if (e == ZPLMSomDiferente) outras++;
+            if (e == ZPLMSomAComparar) porSaber++;
+        }
+        if (igual) {
+            titulo = NSLocalizedString(@"music_links_sound_none_same", @"Pelo som: já existe esta gravação");
+            resto = [NSString stringWithFormat:NSLocalizedString(@"music_links_sound_none_same_which", @" — é a candidata «%@», do álbum «%@»; uma entrada nova fica separada dela."),
+                     ZPLMTexto(igual[@"titulo"]), ZPLMTexto(igual[@"album"])];
+        } else if (porSaber) {
+            junta(NSLocalizedString(@"music_links_sound_working", @"Pelo som: a comparar…"), fraco);
+            junta(@"\n", normal);
+            return;
+        } else if (outras == cs.count) {
+            titulo = NSLocalizedString(@"music_links_sound_none_other", @"Pelo som: nenhuma das candidatas é esta gravação");
+            resto = @".";
+        } else {
+            titulo = NSLocalizedString(@"music_links_sound_unsure", @"Pelo som: sem conclusão");
+            resto = NSLocalizedString(@"music_links_sound_none_unsure", @" — nem todas as candidatas se puderam excluir; escolhe cada uma para ver porquê.");
+        }
+    }
+    junta(titulo, forte);
+    junta(resto, normal);
+    junta(@"\n", normal);
+}
+
+// Espera que a selecção assente: percorrer a tabela com as setas não pede nada à
+// loja nem lê ficheiros.
+- (void)pedirOSom {
+    [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(compararOSom) object:nil];
+    [self performSelector:@selector(compararOSom) withObject:nil afterDelay:0.4];
+}
+
+- (void)compararOSom {
+    NSDictionary *caso = [self casoSeleccionado];
+    if (!caso || !self.window.visible) return;
+    NSDictionary *c = [self candidataSeleccionada];
+    for (NSDictionary *x in c ? @[c] : [self candidatasDe:caso]) {
+        NSString *par = ZPLMChaveDoPar(caso, x);
+        if (self.sons[par]) continue;   // já se sabe, ou já se está a comparar
+        self.sons[par] = @{ @"estado": @(ZPLMSomAComparar) };
+        __weak typeof(self) fraco = self;
+        [self som:caso contra:x depois:^(NSDictionary *resultado) {
+            __strong typeof(fraco) eu = fraco;
+            if (!eu) return;
+            eu.sons[par] = resultado;
+            if ([ZPLMTexto([eu casoSeleccionado][@"pid"]) isEqualToString:caso[@"pid"]]) [eu mostrarComparacao];
+        }];
+    }
+}
+
+// O que falhou por falta de excerto (a loja calada, ou sem rede) volta a tentar-se
+// quando a faixa for escolhida outra vez.
+- (void)esquecerOsSonsFalhados {
+    for (NSString *par in self.sons.allKeys) {
+        ZPLMSom e = (ZPLMSom)[self.sons[par][@"estado"] integerValue];
+        if (e == ZPLMSomSemExcerto || e == ZPLMSomSemExcertoDela) [self.sons removeObjectForKey:par];
+    }
+}
+
+// Compara a faixa do Música com uma candidata: o excerto da loja contra o ficheiro
+// inteiro, ou contra o excerto da candidata se ela não tiver ficheiro. Chama no
+// thread principal.
+- (void)som:(NSDictionary *)caso contra:(NSDictionary *)c depois:(void (^)(NSDictionary *))depois {
+    NSDictionary *(^so)(ZPLMSom) = ^NSDictionary *(ZPLMSom e) { return @{ @"estado": @(e) }; };
+    NSString *caminho = c[@"caminho"];
+    [self impressaoDoExcertoDe:caso chave:caso[@"pid"] depois:^(NSDictionary *tocado) {
+        if (!tocado) { depois(so(ZPLMSomSemExcerto)); return; }
+        NSData *curta = tocado[@"som"];
+        double passo = [tocado[@"passo"] doubleValue];
+        if (!caminho) {
+            [self impressaoDoExcertoDe:c chave:c[@"musica"] depois:^(NSDictionary *dela) {
+                if (!dela) { depois(so(ZPLMSomSemExcertoDela)); return; }
+                if ([dela[@"endereco"] isEqual:tocado[@"endereco"]]) { depois(so(ZPLMSomMesmoExcerto)); return; }
+                double d = ZPLMDiferencaDoSom(curta, dela[@"som"], (NSInteger)(ZPSomSobreposicao / passo), NULL);
+                depois(d >= 0 && d <= ZPSomIgual ? @{ @"estado": @(ZPLMSomIgual), @"dif": @(d) } : so(ZPLMSomOutrasPartes));
+            }];
+            return;
+        }
+        dispatch_async(self.filaDoSom, ^{
+            double p = 0;
+            NSInteger onde = 0;
+            NSData *longa = ZPLMImpressaoDe([NSURL fileURLWithPath:caminho], &p);
+            // Quatro quintos do excerto dentro do ficheiro: o resto é folga nas pontas.
+            double d = longa ? ZPLMDiferencaDoSom(curta, longa, (NSInteger)(curta.length / sizeof(uint32_t)) * 4 / 5, &onde) : -1.0;
+            NSDictionary *r = !longa ? so(ZPLMSomIlegivel)
+                : d < 0 ? so(ZPLMSomFicheiroCurto)
+                : @{ @"estado": @(d <= ZPSomIgual ? ZPLMSomIgual : d >= ZPSomDiferente ? ZPLMSomDiferente : ZPLMSomDuvida),
+                     @"dif": @(d), @"aos": @(onde * p) };
+            dispatch_async(dispatch_get_main_queue(), ^{ depois(r); });
+        });
+    }];
+}
+
+// A impressão do excerto da loja desta faixa, guardada enquanto a janela existir;
+// nil se não houver. Chama no thread principal.
+- (void)impressaoDoExcertoDe:(NSDictionary *)faixa chave:(NSString *)chave depois:(void (^)(NSDictionary * _Nullable))depois {
+    NSDictionary *sabido = self.excertos[chave];
+    if (sabido) { depois(sabido); return; }
+    [self excertoDaLojaDe:faixa depois:^(NSData *som, NSString *endereco) {
+        if (!som) { depois(nil); return; }
+        dispatch_async(self.filaDoSom, ^{
+            NSURL *t = [NSURL fileURLWithPath:[NSTemporaryDirectory() stringByAppendingPathComponent:
+                        [NSString stringWithFormat:@"tocaTintas-excerto-%@.m4a", NSUUID.UUID.UUIDString]]];
+            double passo = 0;
+            NSData *i = [som writeToURL:t atomically:NO] ? ZPLMImpressaoDe(t, &passo) : nil;
+            [NSFileManager.defaultManager removeItemAtURL:t error:NULL];
+            NSDictionary *r = i ? @{ @"som": i, @"passo": @(passo), @"endereco": endereco } : nil;
+            dispatch_async(dispatch_get_main_queue(), ^{
+                if (r) self.excertos[chave] = r;
+                depois(r);
+            });
+        });
+    }];
 }
 
 #pragma mark - Tabelas
@@ -807,7 +1067,7 @@ static NSString *ZPLMNomeDoCriterio(NSString *c) {
 
 - (void)tableViewSelectionDidChange:(NSNotification *)nota {
     self.aviso = nil;
-    if (nota.object == self.tabelaDosCasos) [self mostrarCandidatas];
+    if (nota.object == self.tabelaDosCasos) { [self esquecerOsSonsFalhados]; [self mostrarCandidatas]; }
     else { [self pararAmostra]; [self actualizarBotoes]; }
 }
 
@@ -947,7 +1207,7 @@ static NSString *ZPLMNomeDoCriterio(NSString *c) {
     [self actualizarBotoes];
     NSUInteger pedido = self.pedidoDaAmostra;
     __weak typeof(self) fraco = self;
-    [self excertoDaLojaDe:faixa depois:^(NSData *som) {
+    [self excertoDaLojaDe:faixa depois:^(NSData *som, NSString *endereco) {
         __strong typeof(fraco) eu = fraco;
         if (!eu || eu.pedidoDaAmostra != pedido || eu.ladoDaAmostra == 0) return;   // entretanto parou ou mudou
         AVAudioPlayer *p = som ? [[AVAudioPlayer alloc] initWithData:som fileTypeHint:AVFileTypeAppleM4A error:NULL] : nil;
@@ -970,10 +1230,10 @@ static NSString *ZPLMNomeDoCriterio(NSString *c) {
     [self actualizarBotoes];
 }
 
-// O excerto da loja para esta faixa: o resultado com o mesmo título de base e
-// artista, e a duração a menos de três segundos. Chama no thread principal, com
-// nil se não houver.
-- (void)excertoDaLojaDe:(NSDictionary *)faixa depois:(void (^)(NSData * _Nullable som))depois {
+// O excerto da loja para esta faixa, e o endereço dele: o resultado com o mesmo
+// título de base e artista, e a duração a menos de três segundos; o do mesmo
+// álbum primeiro, se houver. Chama no thread principal, com nil se não houver.
+- (void)excertoDaLojaDe:(NSDictionary *)faixa depois:(void (^)(NSData * _Nullable som, NSString * _Nullable endereco))depois {
     NSString *artista = [[ZPLMTexto(faixa[@"artista"]) componentsSeparatedByString:@";"].firstObject
                          stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
     NSString *titulo = ZPLMTexto(faixa[@"titulo"]);
@@ -988,13 +1248,17 @@ static NSString *ZPLMNomeDoCriterio(NSString *c) {
     u.queryItems = @[ [NSURLQueryItem queryItemWithName:@"term" value:[NSString stringWithFormat:@"%@ %@", artista, titulo]],
                       [NSURLQueryItem queryItemWithName:@"country" value:@"pt"], [NSURLQueryItem queryItemWithName:@"media" value:@"music"],
                       [NSURLQueryItem queryItemWithName:@"entity" value:@"song"], [NSURLQueryItem queryItemWithName:@"limit" value:@"50"] ];
-    void (^acabar)(NSData *) = ^(NSData *som) { dispatch_async(dispatch_get_main_queue(), ^{ depois(som); }); };
+    NSString *kl = ZPLMChave(ZPLMTexto(faixa[@"album"]));
+    void (^acabar)(NSData *, NSString *) = ^(NSData *som, NSString *endereco) {
+        dispatch_async(dispatch_get_main_queue(), ^{ depois(som, endereco); });
+    };
     NSURLSession *sessao = [NSURLSession sharedSession];
     [[sessao dataTaskWithURL:u.URL completionHandler:^(NSData *d, NSURLResponse *r, NSError *e) {
         NSDictionary *j = d ? [NSJSONSerialization JSONObjectWithData:d options:0 error:NULL] : nil;
         NSArray *resultados = [j isKindOfClass:[NSDictionary class]] && [j[@"results"] isKindOfClass:[NSArray class]] ? j[@"results"] : @[];
         NSString *melhor = nil;
         double melhorD = 3.0;
+        BOOL melhorAlbum = NO;
         for (NSDictionary *x in resultados) {
             if (![x isKindOfClass:[NSDictionary class]] || ![x[@"previewUrl"] isKindOfClass:[NSString class]]
                 || ![x[@"trackName"] isKindOfClass:[NSString class]] || ![x[@"trackTimeMillis"] isKindOfClass:[NSNumber class]]) continue;
@@ -1002,12 +1266,16 @@ static NSString *ZPLMNomeDoCriterio(NSString *c) {
             NSString *xa = ZPLMChave([x[@"artistName"] isKindOfClass:[NSString class]] ? x[@"artistName"] : @"");
             if (ka.length && xa.length && ![xa containsString:ka] && ![ka containsString:xa]) continue;
             double dd = fabs([x[@"trackTimeMillis"] doubleValue] / 1000.0 - duracao);
-            if (dd <= melhorD) { melhorD = dd; melhor = x[@"previewUrl"]; }
+            if (dd > 3.0) continue;
+            BOOL doAlbum = kl.length && [ZPLMChave(ZPLMTexto(x[@"collectionName"])) isEqualToString:kl];
+            if (doAlbum == melhorAlbum ? dd <= melhorD : doAlbum) {
+                melhorD = dd; melhorAlbum = doAlbum; melhor = x[@"previewUrl"];
+            }
         }
         NSURL *excerto = melhor ? [NSURL URLWithString:melhor] : nil;
-        if (!excerto) { acabar(nil); return; }
+        if (!excerto) { acabar(nil, nil); return; }
         [[sessao dataTaskWithURL:excerto completionHandler:^(NSData *som, NSURLResponse *r2, NSError *e2) {
-            acabar(som.length >= 10000 ? som : nil);
+            acabar(som.length >= 10000 ? som : nil, melhor);
         }] resume];
     }] resume];
 }

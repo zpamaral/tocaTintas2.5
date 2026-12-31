@@ -205,7 +205,7 @@
 "music_links_verdict_same" = "Probably the same recording";
 "music_links_verdict_same_remaster" = "Probably the same recording in another mastering";
 "music_links_verdict_other" = "Probably another version";
-"music_links_verdict_listen" = "Only listening can tell";
+"music_links_verdict_listen" = "Titles and length are not enough to decide";
 "music_links_verdict_none" = "New entry";
 "music_links_cmp_same_length" = "the same length";
 "music_links_cmp_length_diff" = "%@ s difference in length";
@@ -222,6 +222,26 @@
 "music_links_cons_none_others" = " The library will then hold %ld songs with this title.";
 "music_links_sample_unreadable" = "macOS cannot read this file: no sample.";
 "music_links_sample_missing" = "The store has no preview of this version: no sample.";
+"music_links_sound_working" = "By sound: comparing…";
+"music_links_sound_same" = "By sound: the same recording";
+"music_links_sound_same_file" = " — the store preview is in the file, at %@ (%@ different).";
+"music_links_sound_same_previews" = " — the store previews of the two match (%@ different).";
+"music_links_sound_same_length_differs" = " As the length differs, it may be a shortened or extended version of it.";
+"music_links_sound_other" = "By sound: another recording";
+"music_links_sound_other_why" = " — the store preview is not found in the file (%@ different at the closest point).";
+"music_links_sound_unsure" = "By sound: inconclusive";
+"music_links_sound_unsure_why" = " — %@ different at the closest point: too much for the same recording, too little for another.";
+"music_links_sound_none" = "By sound: no comparison";
+"music_links_sound_no_preview" = " — could not get a preview of the Music track from the store.";
+"music_links_sound_no_candidate" = " — the candidate has no file, and I could not get a preview of it from the store.";
+"music_links_sound_other_parts" = " — with no file there are only the store previews, and they do not match: they may be different parts of the same recording.";
+"music_links_sound_same_preview" = " — the candidate has no file, and the store has a single preview for both.";
+"music_links_sound_too_short" = " — the candidate’s file is shorter than the store preview.";
+"music_links_sound_unreadable" = " — macOS cannot read the candidate’s file.";
+"music_links_sound_none_same" = "By sound: this recording already exists";
+"music_links_sound_none_same_which" = " — it is the candidate “%@”, from the album “%@”; a new entry stays separate from it.";
+"music_links_sound_none_other" = "By sound: none of the candidates is this recording";
+"music_links_sound_none_unsure" = " — not every candidate could be ruled out; select each one to see why.";
 
 /* Window menu: brings back the player window, even after it was closed */
 "menu_show_player" = "Player";

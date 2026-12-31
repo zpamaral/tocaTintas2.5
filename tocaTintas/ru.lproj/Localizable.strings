@@ -213,7 +213,7 @@
 "music_links_verdict_same" = "Вероятно, та же запись";
 "music_links_verdict_same_remaster" = "Вероятно, та же запись в другом мастеринге";
 "music_links_verdict_other" = "Вероятно, другая версия";
-"music_links_verdict_listen" = "Решит только слух";
+"music_links_verdict_listen" = "Названий и длительности недостаточно, чтобы решить";
 "music_links_verdict_none" = "Новая запись";
 "music_links_cmp_same_length" = "та же длительность";
 "music_links_cmp_length_diff" = "разница в длительности %@ с";
@@ -230,6 +230,26 @@
 "music_links_cons_none_others" = " В фонотеке станет %ld записей с таким названием.";
 "music_links_sample_unreadable" = "macOS не читает этот файл: образца нет.";
 "music_links_sample_missing" = "В магазине нет фрагмента этой версии: образца нет.";
+"music_links_sound_working" = "По звуку: сравнение…";
+"music_links_sound_same" = "По звуку: та же запись";
+"music_links_sound_same_file" = " — фрагмент из магазина найден в файле, на %@ (различие %@).";
+"music_links_sound_same_previews" = " — фрагменты обеих из магазина совпадают (различие %@).";
+"music_links_sound_same_length_differs" = " Длительность отличается, поэтому это может быть её сокращённая или удлинённая версия.";
+"music_links_sound_other" = "По звуку: другая запись";
+"music_links_sound_other_why" = " — фрагмент из магазина в файле не найден (различие %@ в самом похожем месте).";
+"music_links_sound_unsure" = "По звуку: неясно";
+"music_links_sound_unsure_why" = " — различие %@ в самом похожем месте: много для той же записи и мало для другой.";
+"music_links_sound_none" = "По звуку: сравнения нет";
+"music_links_sound_no_preview" = " — не удалось получить из магазина фрагмент трека «Музыки».";
+"music_links_sound_no_candidate" = " — у варианта нет файла, и не удалось получить его фрагмент из магазина.";
+"music_links_sound_other_parts" = " — файла нет, есть только фрагменты из магазина, и они не совпадают: это могут быть разные части одной записи.";
+"music_links_sound_same_preview" = " — у варианта нет файла, а в магазине один фрагмент на обе.";
+"music_links_sound_too_short" = " — файл варианта короче фрагмента из магазина.";
+"music_links_sound_unreadable" = " — macOS не читает файл варианта.";
+"music_links_sound_none_same" = "По звуку: такая запись уже есть";
+"music_links_sound_none_same_which" = " — это вариант «%@» из альбома «%@»; новая запись останется отдельной от него.";
+"music_links_sound_none_other" = "По звуку: ни один из вариантов не является этой записью";
+"music_links_sound_none_unsure" = " — не все варианты удалось исключить; выберите каждый, чтобы увидеть причину.";
 
 /* Меню «Окно»: возвращает окно плеера, даже если оно было закрыто */
 "menu_show_player" = "Плеер";

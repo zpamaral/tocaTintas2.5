@@ -1057,4 +1057,5 @@ O **bs2b_bridge**, o **raop_play**, o **riporinador**, o **cava**, o **vectoriza
 - [rust-raop-player](https://github.com/LinusU/rust-raop-player), de Linus Unnebäck, versão do [RAOP-Player](https://github.com/philippe44/RAOP-Player) de philippe44, que é a base do raop_play, aqui modificado para o AirPlay 2 e o emparelhamento.
 - [MusicBrainz](https://musicbrainz.org/) e [gnudb](https://gnudb.org/), os nomes e as capas dos CDs.
 - [FLAC](https://xiph.org/flac/), [WavPack](https://www.wavpack.com/), [Monkey’s Audio](https://www.monkeysaudio.com/), [ALAC](https://github.com/macosforge/alac) e [Opus](https://opus-codec.org/), os formatos.
+- [Chromaprint](https://acoustid.org/chromaprint), a impressão acústica que compara gravações pelo som.
 - [SQLite](https://www.sqlite.org/), a base de dados da fonoteca.

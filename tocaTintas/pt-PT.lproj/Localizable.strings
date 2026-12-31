@@ -205,7 +205,7 @@
 "music_links_verdict_same" = "Mesma gravação, provavelmente";
 "music_links_verdict_same_remaster" = "Mesma gravação noutra masterização, provavelmente";
 "music_links_verdict_other" = "Outra versão, provavelmente";
-"music_links_verdict_listen" = "Só o ouvido decide";
+"music_links_verdict_listen" = "Os títulos e a duração não chegam para decidir";
 "music_links_verdict_none" = "Entrada nova";
 "music_links_cmp_same_length" = "a mesma duração";
 "music_links_cmp_length_diff" = "%@ s de diferença na duração";
@@ -222,6 +222,26 @@
 "music_links_cons_none_others" = " Na fonoteca passa a haver %ld músicas com este título.";
 "music_links_sample_unreadable" = "O macOS não lê este ficheiro: não há amostra.";
 "music_links_sample_missing" = "A loja não tem excerto desta versão: não há amostra.";
+"music_links_sound_working" = "Pelo som: a comparar…";
+"music_links_sound_same" = "Pelo som: a mesma gravação";
+"music_links_sound_same_file" = " — o excerto da loja está no ficheiro, aos %@ (%@ de diferença).";
+"music_links_sound_same_previews" = " — os excertos da loja das duas coincidem (%@ de diferença).";
+"music_links_sound_same_length_differs" = " Como a duração difere, pode ser uma versão encurtada ou alongada dela.";
+"music_links_sound_other" = "Pelo som: outra gravação";
+"music_links_sound_other_why" = " — o excerto da loja não se encontra no ficheiro (%@ de diferença no ponto mais parecido).";
+"music_links_sound_unsure" = "Pelo som: sem conclusão";
+"music_links_sound_unsure_why" = " — %@ de diferença no ponto mais parecido: é muito para ser a mesma gravação e pouco para ser outra.";
+"music_links_sound_none" = "Pelo som: sem comparação";
+"music_links_sound_no_preview" = " — não obtive da loja um excerto da faixa do Música.";
+"music_links_sound_no_candidate" = " — a candidata não tem ficheiro, e não obtive da loja um excerto dela.";
+"music_links_sound_other_parts" = " — sem ficheiro, só há os excertos da loja, e não coincidem: podem ser de partes diferentes da mesma gravação.";
+"music_links_sound_same_preview" = " — sem ficheiro da candidata, a loja só tem um excerto para as duas.";
+"music_links_sound_too_short" = " — o ficheiro da candidata é mais curto do que o excerto da loja.";
+"music_links_sound_unreadable" = " — o macOS não lê o ficheiro da candidata.";
+"music_links_sound_none_same" = "Pelo som: já existe esta gravação";
+"music_links_sound_none_same_which" = " — é a candidata «%@», do álbum «%@»; uma entrada nova fica separada dela.";
+"music_links_sound_none_other" = "Pelo som: nenhuma das candidatas é esta gravação";
+"music_links_sound_none_unsure" = " — nem todas as candidatas se puderam excluir; escolhe cada uma para ver porquê.";
 
 /* Menu Janela: traz de volta a janela do leitor, mesmo depois de fechada */
 "menu_show_player" = "Leitor";

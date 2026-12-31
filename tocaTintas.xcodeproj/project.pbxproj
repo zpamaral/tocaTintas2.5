@@ -33,6 +33,7 @@
 		1F2FB2BD2E494C00008CD88C /* UniformTypeIdentifiers.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 1F2FB2BC2E494C00008CD88C /* UniformTypeIdentifiers.framework */; };
 		1F37C8C52CD5446700346A66 /* cava in Resources */ = {isa = PBXBuildFile; fileRef = 1F37C8C42CD5446700346A66 /* cava */; };
 		1F37C8C82CD5486600346A66 /* config_fifo in Resources */ = {isa = PBXBuildFile; fileRef = 1F37C8C72CD5486600346A66 /* config_fifo */; };
+		1F48F51930E67FC80011D9FA /* libchromaprint.a in Frameworks */ = {isa = PBXBuildFile; fileRef = 1F48F51830E67FC80011D9FA /* libchromaprint.a */; };
 		1F616B612C92FBA70002D4EA /* PreferencesWindowController.m in Sources */ = {isa = PBXBuildFile; fileRef = 1F616B602C92FBA70002D4EA /* PreferencesWindowController.m */; };
 		1F651EE82C88B91D00CA223D /* libwavpack.a in Frameworks */ = {isa = PBXBuildFile; fileRef = 1F651EE52C88B91D00CA223D /* libwavpack.a */; };
 		1F651EE92C88B91D00CA223D /* libFLAC.a in Frameworks */ = {isa = PBXBuildFile; fileRef = 1F651EE62C88B91D00CA223D /* libFLAC.a */; };
@@ -152,6 +153,8 @@
 		1F2FB2BC2E494C00008CD88C /* UniformTypeIdentifiers.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = UniformTypeIdentifiers.framework; path = System/Library/Frameworks/UniformTypeIdentifiers.framework; sourceTree = SDKROOT; };
 		1F37C8C42CD5446700346A66 /* cava */ = {isa = PBXFileReference; lastKnownFileType = "compiled.mach-o.executable"; path = cava; sourceTree = "<group>"; };
 		1F37C8C72CD5486600346A66 /* config_fifo */ = {isa = PBXFileReference; lastKnownFileType = text; path = config_fifo; sourceTree = "<group>"; };
+		1F48F51530E67F7C0011D9FA /* tocaTintas.xcodeproj */ = {isa = PBXFileReference; lastKnownFileType = "wrapper.pb-project"; path = tocaTintas.xcodeproj; sourceTree = "<group>"; };
+		1F48F51830E67FC80011D9FA /* libchromaprint.a */ = {isa = PBXFileReference; lastKnownFileType = archive.ar; name = libchromaprint.a; path = tocaTintas.xcodeproj/Frameworks/libchromaprint.a; sourceTree = "<group>"; };
 		1F616B5F2C92FBA70002D4EA /* PreferencesWindowController.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = PreferencesWindowController.h; sourceTree = "<group>"; };
 		1F616B602C92FBA70002D4EA /* PreferencesWindowController.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = PreferencesWindowController.m; sourceTree = "<group>"; };
 		1F651EE52C88B91D00CA223D /* libwavpack.a */ = {isa = PBXFileReference; lastKnownFileType = archive.ar; name = libwavpack.a; path = tocaTintas.xcodeproj/Frameworks/libwavpack.a; sourceTree = "<group>"; };
@@ -220,6 +223,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				1FE43C2E307304AF0030BCFC /* libc++.tbd in Frameworks */,
+				1F48F51930E67FC80011D9FA /* libchromaprint.a in Frameworks */,
 				9E858D35D0E211A8D8570530 /* libsqlite3.tbd in Frameworks */,
 				1F7D75262C9642000046E0AC /* libopus.a in Frameworks */,
 				1F7D75272C9642000046E0AC /* libopusfile.a in Frameworks */,
@@ -359,6 +363,8 @@
 		1F2614442C7DDECB0041651D /* Frameworks */ = {
 			isa = PBXGroup;
 			children = (
+				1F48F51830E67FC80011D9FA /* libchromaprint.a */,
+				1F48F51530E67F7C0011D9FA /* tocaTintas.xcodeproj */,
 				1FE43C2F307305B50030BCFC /* libMAC.a */,
 				1FE43C2D307304AF0030BCFC /* libc++.tbd */,
 				A97E0AAEB647324D9ADEB740 /* libsqlite3.tbd */,
@@ -396,6 +402,11 @@
 				1F26DC4230A8AF41008B82F3 /* vectorizar */,
 			);
 			path = Resources;
+			sourceTree = "<group>";
+		};
+		1F48F51630E67F7C0011D9FA /* Products */ = {
+			isa = PBXGroup;
+			name = Products;
 			sourceTree = "<group>";
 		};
 		1FAA50792E436F2F00DB68C7 /* ZPQLiconwv */ = {
@@ -542,6 +553,12 @@
 			mainGroup = 1F12F2992C7C85480064C694;
 			productRefGroup = 1F12F2A32C7C85480064C694 /* Products */;
 			projectDirPath = "";
+			projectReferences = (
+				{
+					ProductGroup = 1F48F51630E67F7C0011D9FA /* Products */;
+					ProjectRef = 1F48F51530E67F7C0011D9FA /* tocaTintas.xcodeproj */;
+				},
+			);
 			projectRoot = "";
 			targets = (
 				1F12F2A12C7C85480064C694 /* tocaTintas */,
