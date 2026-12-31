@@ -11908,7 +11908,10 @@ static NSString *const kZPConsistenciaEmKey = @"fonotecaConsistenciaEm";
 // mudado tem outro MD5 e entra de novo). Cada volta acrescenta ao
 // accuraterip.log; avisa só quando umas faixas de um disco coincidem e outras
 // não coincidem com nenhuma das bases, o que aponta para uma extracção
-// estragada. Sem rede, pára e fica para a volta seguinte.
+// estragada. Uma pasta sem resposta (o MusicBrainz em baixo, por exemplo) fica
+// para a volta seguinte e não conta para as cinco: passa-se às outras, que
+// podem não precisar desse servidor. Até 2026-12-31 a volta acabava ali e a
+// seguinte começava pela mesma pasta, e nenhuma das outras se verificava.
 static const NSInteger ZPPastasPorVoltaNoAccurateRip = 5;
 
 - (void)verificarNoAccurateRip {
@@ -11948,12 +11951,14 @@ static const NSInteger ZPPastasPorVoltaNoAccurateRip = 5;
                                        "  SELECT 1 FROM accuraterip a WHERE a.md5_audio = f.md5_audio"
                                        // sem o CTDB: verificada antes de ele entrar (e as gravações do Música, «nao-cd» até 2026-12-12)
                                        "   AND NOT (a.estado_ctdb IS NULL AND a.estado IN ('coincide', 'nao-coincide', 'silencio', 'sem-disco', 'nao-cd'))"
+                                       // «sem-toc» e «sem-cddb» de antes de se irem buscar os TOC às durações (2026-12-31): uma vez; os de agora trazem «sem-disco»
+                                       "   AND NOT (a.estado IN ('sem-toc', 'sem-cddb') AND a.estado_ctdb IS NOT 'sem-disco')"
                                        "   AND NOT ('sem-disco' IN (a.estado, a.estado_ctdb) AND a.estado_ctdb IS NOT 'coincide' AND a.estado IS NOT 'coincide'"
                                        "            AND a.verificado_em < strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-60 days'))"
                                        "   AND NOT (a.estado IN ('nao-coincide', 'sem-disco') AND a.estado_ctdb IN ('nao-coincide', 'sem-disco')"
                                        "            AND 'nao-coincide' IN (a.estado, a.estado_ctdb)"
                                        "            AND a.verificado_em < strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-180 days')))"
-                                       " ORDER BY pasta LIMIT ?1", @[@(ZPPastasPorVoltaNoAccurateRip)], &st)) {
+                                       " ORDER BY pasta", @[], &st)) {
                 while (sqlite3_step(st) == SQLITE_ROW) {
                     const char *t = (const char *)sqlite3_column_text(st, 0);
                     if (t) [pastas addObject:@(t)];
@@ -11966,7 +11971,9 @@ static const NSInteger ZPPastasPorVoltaNoAccurateRip = 5;
                                    URLByAppendingPathComponent:@"tocaTintas/accuraterip.log"] path];
         NSMutableArray<NSString *> *log = [NSMutableArray array];
         NSMutableArray<NSString *> *parciais = [NSMutableArray array];
+        NSInteger verificadas = 0;
         for (NSString *pasta in pastas) {
+            if (verificadas >= ZPPastasPorVoltaNoAccurateRip) break;
             NSMutableArray<NSURL *> *flacs = [NSMutableArray array];
             for (NSURL *u in [fm contentsOfDirectoryAtURL:[NSURL fileURLWithPath:pasta isDirectory:YES]
                                includingPropertiesForKeys:nil options:NSDirectoryEnumerationSkipsHiddenFiles error:NULL]) {
@@ -12002,7 +12009,7 @@ static const NSInteger ZPPastasPorVoltaNoAccurateRip = 5;
                 }
                 ZPFonotecaExecutar(db, "COMMIT", nil);
             });
-            if (!respondeu) break;   // sem rede: o resto fica para a volta seguinte
+            if (respondeu) ++verificadas;
         }
         if (log.count) {
             NSFileHandle *f = ZPRegistoParaAcrescentar(caminhoDoLog);
