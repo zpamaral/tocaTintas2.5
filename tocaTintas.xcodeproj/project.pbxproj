@@ -155,6 +155,9 @@
 		1F37C8C72CD5486600346A66 /* config_fifo */ = {isa = PBXFileReference; lastKnownFileType = text; path = config_fifo; sourceTree = "<group>"; };
 		1F48F51530E67F7C0011D9FA /* tocaTintas.xcodeproj */ = {isa = PBXFileReference; lastKnownFileType = "wrapper.pb-project"; path = tocaTintas.xcodeproj; sourceTree = "<group>"; };
 		1F48F51830E67FC80011D9FA /* libchromaprint.a */ = {isa = PBXFileReference; lastKnownFileType = archive.ar; name = libchromaprint.a; path = tocaTintas.xcodeproj/Frameworks/libchromaprint.a; sourceTree = "<group>"; };
+		1F48F51A30E6B9AC0011D9FA /* ZPCelulaDeTexto.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = ZPCelulaDeTexto.h; sourceTree = "<group>"; };
+		1F48F51B30E6B9AC0011D9FA /* ZPChaveDoAlbum.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = ZPChaveDoAlbum.h; sourceTree = "<group>"; };
+		1F48F51C30E6B9AC0011D9FA /* ZPTampaoAtrasado.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = ZPTampaoAtrasado.h; sourceTree = "<group>"; };
 		1F616B5F2C92FBA70002D4EA /* PreferencesWindowController.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = PreferencesWindowController.h; sourceTree = "<group>"; };
 		1F616B602C92FBA70002D4EA /* PreferencesWindowController.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = PreferencesWindowController.m; sourceTree = "<group>"; };
 		1F651EE52C88B91D00CA223D /* libwavpack.a */ = {isa = PBXFileReference; lastKnownFileType = archive.ar; name = libwavpack.a; path = tocaTintas.xcodeproj/Frameworks/libwavpack.a; sourceTree = "<group>"; };
@@ -300,6 +303,9 @@
 			isa = PBXGroup;
 			children = (
 				1F12F2B82C7C86D60064C694 /* Property List.plist */,
+				1F48F51A30E6B9AC0011D9FA /* ZPCelulaDeTexto.h */,
+				1F48F51B30E6B9AC0011D9FA /* ZPChaveDoAlbum.h */,
+				1F48F51C30E6B9AC0011D9FA /* ZPTampaoAtrasado.h */,
 				1F12F2A82C7C85480064C694 /* ZPPrincipal.h */,
 				1F12F2A92C7C85480064C694 /* ZPPrincipal.m */,
 				1F94052B30BF3FDC00CB0E7E /* ZPImportarCD.h */,
