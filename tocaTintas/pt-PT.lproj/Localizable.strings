@@ -273,6 +273,14 @@
 "genius_reading" = "A Joana está a ler…";
 "genius_teach" = "Ensinar à Joana a página do Safari";
 "talk_menu" = "Falar com a Joana…";
+"talk_google" = "Perguntar ao Google";
+"talk_fetch" = "Trazer a resposta…";
+"talk_no_answer" = "A resposta do Google não está à frente no Safari. Deixa lá essa aba e espera que ele acabe de escrever.";
+"talk_review" = "Revê antes de a Joana aprender";
+"talk_review_info" = "Corta e corrige à vontade: só fica na memória dela o que aqui estiver quando guardares.";
+"talk_review_n" = "Rever textos à espera (%@)…";
+"talk_later" = "Mais tarde";
+"talk_not_kept" = "Não ficou guardado: a Joana está calada. Copia o texto daqui:";
 "talk_books" = "Livros da Joana no Finder";
 "talk_title" = "Joana";
 "talk_you" = "Tu";

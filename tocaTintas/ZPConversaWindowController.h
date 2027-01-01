@@ -41,6 +41,9 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic, copy, nullable) void (^dizer)(NSString *texto);        // em voz alta; @"" manda calar
 @property (nonatomic, copy, nullable) void (^tocarLista)(NSURL *lista);
 
+// A aba à frente no Safari: @[endereço, título, texto]; nil se não deu. erro = −1743 quando falta a licença.
+@property (nonatomic, copy, nullable) NSArray<NSString *> *_Nullable (^lerSafari)(NSInteger *erro);
+
 - (void)calar;   // vai gravar-se: o processo acaba já
 
 @end

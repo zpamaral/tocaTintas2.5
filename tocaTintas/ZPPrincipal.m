@@ -6415,6 +6415,7 @@ static void ZPLembrar(NSString *gesto, NSString *faixa, NSString *lista, double 
         self.conversa.dizer = ^(NSString *texto) {
             if (texto.length) [fraco dizer:texto]; else [fraco.vozDoGenio stopSpeakingAtBoundary:AVSpeechBoundaryImmediate];
         };
+        self.conversa.lerSafari = ^NSArray<NSString *> *(NSInteger *erro) { return ZPAbaDoSafari(erro); };
         self.conversa.tocarLista = ^(NSURL *lista) { [fraco loadM3UPlaylist:lista]; };
     }
     [self.conversa showWindow:self];

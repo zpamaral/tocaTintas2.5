@@ -273,6 +273,14 @@
 "genius_reading" = "Joana is reading…";
 "genius_teach" = "Teach Joana the Safari Page";
 "talk_menu" = "Talk to Joana…";
+"talk_google" = "Ask Google";
+"talk_fetch" = "Fetch the Answer…";
+"talk_no_answer" = "Google’s answer is not in Safari’s front tab. Leave that tab in front and wait for it to finish writing.";
+"talk_review" = "Review Before Joana Learns It";
+"talk_review_info" = "Cut and correct freely: only what is here when you keep it goes into her memory.";
+"talk_review_n" = "Review Waiting Texts (%@)…";
+"talk_later" = "Later";
+"talk_not_kept" = "Not kept: Joana is silent. Copy the text from here:";
 "talk_books" = "Show Joana’s Books in Finder";
 "talk_title" = "Joana";
 "talk_you" = "You";

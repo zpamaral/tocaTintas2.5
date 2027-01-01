@@ -27,6 +27,7 @@ SOFTWARE.
 #import "ZPConversaWindowController.h"
 
 static NSString * const kZPVozNaConversa = @"ConversaEmVozAlta";
+static const NSUInteger kZPComprido = 400;   // daí para cima é um texto, e não uma fala: revê-se antes
 static const NSTimeInterval kZPPaciencia = 10 * 60;   // sem conversa, o modelo sai da memória
 
 @interface ZPConversaWindowController () <NSWindowDelegate, NSTextFieldDelegate>
@@ -37,6 +38,9 @@ static const NSTimeInterval kZPPaciencia = 10 * 60;   // sem conversa, o modelo 
 @property (nonatomic, strong) NSTextField *pergunta;
 @property (nonatomic, strong) NSStackView *faixaDaPergunta;
 @property (nonatomic, strong) NSButton *botaoTocar;
+@property (nonatomic, strong) NSButton *botaoTrazer, *botaoRever;
+@property (nonatomic, copy, nullable) NSString *perguntaAoGoogle;
+@property (nonatomic, strong, nullable) NSDictionary *paraRever;   // { id, texto, sobre }
 @property (nonatomic, strong) NSButton *emVozAlta;
 
 @property (nonatomic, strong, nullable) NSTask *task;
@@ -94,13 +98,20 @@ static const NSTimeInterval kZPPaciencia = 10 * 60;   // sem conversa, o modelo 
     NSStackView *botoes = [NSStackView stackViewWithViews:@[ [self resposta:NSLocalizedString(@"talk_yes", @"Sim") marca:1],
                                                              [self resposta:NSLocalizedString(@"talk_no", @"Não") marca:2],
                                                              [self resposta:NSLocalizedString(@"talk_dont_know", @"Não sei") marca:3] ]];
-    self.faixaDaPergunta = [NSStackView stackViewWithViews:@[ self.pergunta, botoes ]];
+    self.botaoTrazer = [NSButton buttonWithTitle:NSLocalizedString(@"talk_fetch", @"Trazer a resposta…") target:self action:@selector(trazerDoGoogle:)];
+    self.botaoTrazer.hidden = YES;
+    NSStackView *google = [NSStackView stackViewWithViews:@[ [NSButton buttonWithTitle:NSLocalizedString(@"talk_google", @"Perguntar ao Google") target:self action:@selector(perguntarAoGoogle:)],
+                                                             self.botaoTrazer ]];
+    self.faixaDaPergunta = [NSStackView stackViewWithViews:@[ self.pergunta, botoes, google ]];
     self.faixaDaPergunta.orientation = NSUserInterfaceLayoutOrientationVertical;
     self.faixaDaPergunta.alignment = NSLayoutAttributeLeading;
     self.faixaDaPergunta.hidden = YES;
 
     self.botaoTocar = [NSButton buttonWithTitle:NSLocalizedString(@"talk_play", @"Tocar esta lista") target:self action:@selector(tocarALista:)];
     self.botaoTocar.hidden = YES;
+
+    self.botaoRever = [NSButton buttonWithTitle:@"" target:self action:@selector(reverOSeguinte:)];
+    self.botaoRever.hidden = YES;
 
     self.entrada = [[NSTextField alloc] init];
     self.entrada.placeholderString = NSLocalizedString(@"talk_placeholder", @"Fala com a Joana");
@@ -120,7 +131,7 @@ static const NSTimeInterval kZPPaciencia = 10 * 60;   // sem conversa, o modelo 
     NSStackView *fundo = [NSStackView stackViewWithViews:@[ self.estado, self.emVozAlta ]];
     fundo.distribution = NSStackViewDistributionEqualSpacing;
 
-    NSStackView *tudo = [NSStackView stackViewWithViews:@[ rolo, self.botaoTocar, self.faixaDaPergunta, self.entrada, fundo ]];
+    NSStackView *tudo = [NSStackView stackViewWithViews:@[ rolo, self.botaoTocar, self.faixaDaPergunta, self.botaoRever, self.entrada, fundo ]];
     tudo.orientation = NSUserInterfaceLayoutOrientationVertical;
     tudo.alignment = NSLayoutAttributeLeading;
     tudo.spacing = 10;
@@ -223,6 +234,8 @@ static const NSTimeInterval kZPPaciencia = 10 * 60;   // sem conversa, o modelo 
     self.paciencia = nil;
     self.faixaDaPergunta.hidden = YES;
     self.idDaPergunta = nil;
+    self.botaoRever.hidden = YES;
+    self.paraRever = nil;
     [self actualizarEstado];
 }
 
@@ -276,6 +289,13 @@ static const NSTimeInterval kZPPaciencia = 10 * 60;   // sem conversa, o modelo 
         self.idDaPergunta = p[@"id"];
         self.pergunta.stringValue = p[@"texto"] ?: @"";
         self.faixaDaPergunta.hidden = NO;
+        self.perguntaAoGoogle = p[@"google"];
+        self.botaoTrazer.hidden = YES;
+    }
+    if (r[@"porRever"]) {
+        self.paraRever = r[@"paraRever"];
+        self.botaoRever.hidden = !self.paraRever;
+        self.botaoRever.title = [NSString stringWithFormat:NSLocalizedString(@"talk_review_n", @"Rever textos à espera (%@)…"), r[@"porRever"]];
     }
     NSString *fim = r[@"fim"];
     if (fim) {
@@ -298,6 +318,11 @@ static const NSTimeInterval kZPPaciencia = 10 * 60;   // sem conversa, o modelo 
     NSString *fala = [self.entrada.stringValue stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
     if (!fala.length || self.aPensar) return;   // uma de cada vez; o que se escreveu fica lá
     if (self.aGravar && self.aGravar()) { NSBeep(); [self actualizarEstado]; return; }
+    if (fala.length > kZPComprido) {   // um texto colado não é palavra de quem o cola: revê-se antes de ela o aprender
+        self.entrada.stringValue = @"";
+        [self rever:fala sobre:self.idDaPergunta ? [self cancaoDaPergunta] : @"" numero:nil];
+        return;
+    }
     [self acordar];
     if (!self.task) return;
     self.entrada.stringValue = @"";
@@ -319,6 +344,104 @@ static const NSTimeInterval kZPPaciencia = 10 * 60;   // sem conversa, o modelo 
     self.idDaPergunta = nil;
     self.faixaDaPergunta.hidden = YES;
     [self mandar:d];
+}
+
+#pragma mark - O Google, e a revisão
+
+// O que está antes de «, soa-me», «, diz ser» ou «, não tem»: a canção ou o disco de que se fala.
+- (NSString *)cancaoDaPergunta {
+    NSString *p = self.pergunta.stringValue;
+    const NSRange r = [p rangeOfString:@", (soa-me|diz ser|não tem)" options:NSRegularExpressionSearch];
+    return r.location == NSNotFound ? @"" : [p substringToIndex:r.location];
+}
+
+// Abre a pergunta no Modo IA do Google, no Safari, à vista de quem pergunta. Só
+// sai a pergunta: nem conversas, nem opiniões, nem audições.
+- (void)perguntarAoGoogle:(id)sender {
+    if (!self.perguntaAoGoogle.length) return;
+    NSURLComponents *c = [NSURLComponents componentsWithString:@"https://www.google.com/search"];
+    c.queryItems = @[ [NSURLQueryItem queryItemWithName:@"udm" value:@"50"], [NSURLQueryItem queryItemWithName:@"hl" value:@"pt-PT"],
+                      [NSURLQueryItem queryItemWithName:@"q" value:self.perguntaAoGoogle] ];
+    NSURL *safari = [[NSWorkspace sharedWorkspace] URLForApplicationWithBundleIdentifier:@"com.apple.Safari"];
+    if (!c.URL || !safari) { NSBeep(); return; }
+    [[NSWorkspace sharedWorkspace] openURLs:@[ c.URL ] withApplicationAtURL:safari configuration:[NSWorkspaceOpenConfiguration configuration] completionHandler:nil];
+    self.botaoTrazer.hidden = NO;
+    [self terPaciencia];
+}
+
+// Da página, só a resposta: o que vem depois da pergunta e antes dos avisos do fundo.
++ (NSString *)respostaDaPagina:(NSString *)pagina pergunta:(NSString *)pergunta {
+    NSString *t = pagina;
+    const NSRange p = [t rangeOfString:pergunta options:NSBackwardsSearch];
+    if (p.location != NSNotFound && t.length - NSMaxRange(p) > 200) t = [t substringFromIndex:NSMaxRange(p)];
+    for (NSString *fundo in @[ @"As respostas de IA podem", @"As respostas da IA podem", @"A IA pode cometer erros", @"O Modo IA pode", @"AI responses may", @"AI can make mistakes" ]) {
+        const NSRange f = [t rangeOfString:fundo];
+        if (f.location != NSNotFound && f.location > 100) t = [t substringToIndex:f.location];
+    }
+    t = [t stringByReplacingOccurrencesOfString:@"[ \\t\u00a0]+" withString:@" " options:NSRegularExpressionSearch range:NSMakeRange(0, t.length)];
+    t = [t stringByReplacingOccurrencesOfString:@" ?\\n(\\s*\\n)+" withString:@"\n\n" options:NSRegularExpressionSearch range:NSMakeRange(0, t.length)];
+    return [t stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+}
+
+- (void)trazerDoGoogle:(id)sender {
+    NSInteger erro = 0;
+    NSArray<NSString *> *aba = self.lerSafari ? self.lerSafari(&erro) : nil;
+    NSString *casa = [NSURL URLWithString:aba.firstObject ?: @""].host ?: @"";
+    if (![casa hasPrefix:@"www.google."] || aba[2].length < 200) {
+        [self escrever:erro == -1743 ? NSLocalizedString(@"genius_denied", @"Falta a licença: Definições do Sistema ▸ Privacidade e Segurança ▸ Automatização ▸ tocaTintas ▸ Safari.")
+                                     : NSLocalizedString(@"talk_no_answer", @"A resposta do Google não está à frente no Safari. Deixa lá essa aba e espera que ele acabe de escrever.") de:nil];
+        return;
+    }
+    [self rever:[ZPConversaWindowController respostaDaPagina:aba[2] pergunta:self.perguntaAoGoogle ?: @""] sobre:[self cancaoDaPergunta] numero:nil];
+}
+
+- (void)reverOSeguinte:(id)sender {
+    if (self.paraRever) [self rever:self.paraRever[@"texto"] sobre:self.paraRever[@"sobre"] ?: @"" numero:self.paraRever[@"id"]];
+}
+
+// Nada entra na memória da Joana sem passar por aqui: o texto edita-se à
+// vontade, e só fica o que se aprovar. «Mais tarde» deixa-o à espera.
+- (void)rever:(NSString *)texto sobre:(NSString *)sobre numero:(nullable NSNumber *)numero {
+    if (self.window.attachedSheet) return;
+    NSScrollView *rolo = [NSTextView scrollableTextView];
+    rolo.frame = NSMakeRect(0, 0, 560, 340);
+    rolo.borderType = NSBezelBorder;
+    NSTextView *vista = rolo.documentView;
+    vista.string = texto;
+    vista.richText = NO;
+    vista.allowsUndo = YES;
+    vista.font = [NSFont systemFontOfSize:NSFont.systemFontSize];
+    vista.textContainerInset = NSMakeSize(6, 8);
+    NSAlert *folha = [[NSAlert alloc] init];
+    folha.messageText = NSLocalizedString(@"talk_review", @"Revê antes de a Joana aprender");
+    folha.informativeText = [(sobre.length ? [sobre stringByAppendingString:@"\n"] : @"")
+                             stringByAppendingString:NSLocalizedString(@"talk_review_info", @"Corta e corrige à vontade: só fica na memória dela o que aqui estiver quando guardares.")];
+    folha.accessoryView = rolo;
+    [folha addButtonWithTitle:NSLocalizedString(@"genius_keep", @"Guardar")];
+    [folha addButtonWithTitle:NSLocalizedString(@"talk_later", @"Mais tarde")];
+    [folha addButtonWithTitle:NSLocalizedString(@"genius_discard", @"Deitar fora")];
+    folha.buttons.firstObject.keyEquivalent = @"";   // o Enter é para escrever no texto
+    folha.window.initialFirstResponder = vista;
+    [self.paciencia invalidate];   // rever leva o tempo que levar
+    __weak typeof(self) fraco = self;
+    [folha beginSheetModalForWindow:self.window completionHandler:^(NSModalResponse r) {
+        __strong typeof(fraco) forte = fraco;
+        if (!forte) return;
+        NSString *fica = [vista.string stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+        NSMutableDictionary *d = [NSMutableDictionary dictionary];
+        if (r == NSAlertFirstButtonReturn && fica.length) {
+            d[@"guardar"] = fica; d[@"sobre"] = sobre; if (numero) d[@"id"] = numero;
+        } else if (r == NSAlertSecondButtonReturn) {
+            d[@"adiar"] = fica; d[@"sobre"] = sobre; if (numero) d[@"id"] = numero;   // com as emendas já feitas
+        } else if (numero) {
+            d[@"deitar"] = numero;
+        }
+        if (!d.count) { [forte terPaciencia]; return; }
+        if (!(forte.aGravar && forte.aGravar())) [forte acordar];
+        if (!forte.task) { [forte escrever:NSLocalizedString(@"talk_not_kept", @"Não ficou guardado: a Joana está calada. Copia o texto daqui:") de:nil]; [forte escrever:fica de:nil]; return; }
+        if (d[@"guardar"]) { forte.aPensar = YES; [forte actualizarEstado]; }
+        [forte mandar:d];
+    }];
 }
 
 - (void)tocarALista:(id)sender {
