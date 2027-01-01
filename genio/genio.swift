@@ -1049,7 +1049,7 @@ if ["estudar", "conversar", "lembrar", "reparar", "estante"].contains(args[1]) {
     case "reparar":   // o que o ZP tirou de uma estação: {semente, ficaram, sairam}
         if args.count > 3, let l = lerJSON(URL(filePath: args[3]), Cerebro.Limpeza.self) { if let p = c.reparar(l) { print(p) }; fim = 0 } else { fim = 2 }
     case "lembrar": fim = args.count > 3 ? c.lembrar(args[3]) : 2
-    default: fim = await c.conversar()
+    default: fim = await c.conversar(leve: args.contains("--leve"))
     }
     fflush(stdout); _exit(fim)   // sem as despedidas do C++: o Metal do llama.cpp queixa-se se o modelo ainda lá estiver
 }

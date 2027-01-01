@@ -150,10 +150,10 @@ extension Cerebro {
             }
         }
     }
-    func responderAdjectivo(_ z: String, _ a: String, _ valor: String, _ pergunta: String) {
+    func responderAdjectivo(_ z: String, _ a: String, _ valor: String, _ pergunta: String, _ razao: String = "") {
         abrirFichas()
         guard valor != "não sei", let p = usos(z).first?.palavra else { return }
-        memoria.faz("INSERT OR IGNORE INTO adjectivos (raiz, palavra, coisa, sujeito, nega, frase, quando) VALUES (?,?,'pessoa',?,?,?,?)", [z, p, a, valor == "não" ? 1 : 0, "\(pergunta) \(valor == "sim" ? "Sim" : "Não").", iso.string(from: Date())])
+        memoria.faz("INSERT OR IGNORE INTO adjectivos (raiz, palavra, coisa, sujeito, nega, razao, frase, quando) VALUES (?,?,'pessoa',?,?,?,?,?)", [z, p, a, valor == "não" ? 1 : 0, razao, "\(pergunta) \(valor == "sim" ? "Sim" : "Não").", iso.string(from: Date())])
     }
 
     // O que vai para a conversa quando uma palavra dessas aparece.

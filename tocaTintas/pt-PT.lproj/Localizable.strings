@@ -300,6 +300,16 @@
 "talk_waking" = "A acordar…";
 "talk_failed" = "A Joana não conseguiu responder. Tenta outra vez.";
 "talk_small" = "Sem o modelo grande, a Joana está menos conversadora.";
+"talk_queue" = "%@ (%lu à espera)";
+"ask_menu" = "Perguntas da Joana…";
+"ask_title" = "Perguntas da Joana";
+"ask_comment" = "Comentário, se quiseres (escreve-o antes de responder):";
+"ask_another" = "Outra pergunta";
+"ask_none" = "Não tenho mais nada para te perguntar.";
+"ask_melody" = "Melodia";
+"ask_genre" = "Género";
+"ask_station" = "Estação";
+"ask_adjective" = "Adjectivo";
 "genius_lessons" = "Ver as lições no Finder";
 "genius_nothing" = "A Joana não conseguiu ler o Safari.";
 "genius_nothing_info" = "Abre no Safari a página que lhe queres mostrar, deixa essa aba à frente e volta a tentar.";

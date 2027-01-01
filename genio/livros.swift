@@ -49,10 +49,12 @@ extension Cerebro {
     func deixarPorRever(_ t: String, _ sobre: String) {
         memoria.faz("INSERT INTO por_rever (texto, sobre, quando) SELECT ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM por_rever WHERE texto = ?)", [t, sobre, iso.string(from: Date()), t])
     }
-    func porRever() -> [String: Any] {
+    // O que é de uma canção ou de um adjectivo revê-se nas perguntas; o resto, na conversa.
+    func porRever(_ janela: String) -> [String: Any] {
+        let qual = "sobre \(janela == "perguntas" ? "" : "NOT ")LIKE '%«%»%'"
         var d: [String: Any] = ["porRever": 0]
-        memoria.faz("SELECT COUNT(*) FROM por_rever WHERE visto = 0") { d["porRever"] = Int(sqlite3_column_int($0, 0)) }
-        memoria.faz("SELECT id, texto, sobre FROM por_rever WHERE visto = 0 ORDER BY quando, id LIMIT 1") { d["paraRever"] = ["id": Int(sqlite3_column_int64($0, 0)), "texto": texto($0, 1), "sobre": texto($0, 2)] }
+        memoria.faz("SELECT COUNT(*) FROM por_rever WHERE visto = 0 AND \(qual)") { d["porRever"] = Int(sqlite3_column_int($0, 0)) }
+        memoria.faz("SELECT id, texto, sobre FROM por_rever WHERE visto = 0 AND \(qual) ORDER BY quando, id LIMIT 1") { d["paraRever"] = ["id": Int(sqlite3_column_int64($0, 0)), "texto": texto($0, 1), "sobre": texto($0, 2)] }
         return d
     }
     // Um texto colado raramente traz o título da canção. É a da pergunta que ela

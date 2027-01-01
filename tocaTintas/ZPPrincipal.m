@@ -63,6 +63,7 @@ SOFTWARE.
 #import "ZPAirPlayStreamer.h"
 #import "ZPLigacoesDoMusicaWindowController.h"
 #import "ZPConversaWindowController.h"
+#import "ZPPerguntasWindowController.h"
 #import "ZPAgoraATocar.h"   // O «A tocar» do sistema e os comandos dos AirPods e do teclado
 #import "ZPDescobertas.h"   // A janela «A seguir»: a fila da estação
 #import "ZPOrigens.h"       // A janela «Origens»: as regras de origem das estações
@@ -479,7 +480,9 @@ static dispatch_queue_t ZPFilaDaPaginaATocar(void);
 @property (nonatomic, strong) NSMenu *menuDoGenio;
 @property (nonatomic, strong, nullable) NSTask *ouvidoTask;     // o «vectorizar escutar» da linha do Música que está a tocar
 @property (nonatomic, copy, nullable) NSString *ouvidoPid;      // a última linha que se escutou, ou se decidiu não escutar
+@property (nonatomic, strong, nullable) ZPJoana *joana;                        // uma só, para as duas janelas
 @property (nonatomic, strong, nullable) ZPConversaWindowController *conversa;
+@property (nonatomic, strong, nullable) ZPPerguntasWindowController *perguntas;
 @property (nonatomic, strong, nullable) NSTask *licaoTask;  // o «genio aprender» em curso
 @property (nonatomic, strong, nullable) AVSpeechSynthesizer *vozDoGenio;
 @property (nonatomic, strong, nullable) AVAudioPlayer *somDoGenio;
@@ -2365,7 +2368,7 @@ static AudioObjectID ZPColunasIntegradas(void) {
         [self.curaTask terminate];
         [self.licaoTask terminate];
         [self acabarDeOuvir:NO];
-        [self.conversa calar];
+        [self.joana calar];
         [self calarAJoana];   // senão ficava gravada
     }
     if (self.isRecording) {
@@ -5818,7 +5821,7 @@ static NSArray<NSString *> *ZPRegraDaEstacao(NSString *semente) {
 
 // Limpou-se muita coisa da estação: espera-se que acabe, e a Joana vê se há uma
 // razão que valha a pena perguntar. Guarda-se já o que havia, porque a estação
-// pode mudar entretanto. Com a conversa aberta, a pergunta aparece logo.
+// pode mudar entretanto. A pergunta aparece logo, na janela das perguntas.
 - (void)repararNaLimpeza {
     NSMutableArray<NSString *> *ficaram = [NSMutableArray array];
     for (NSURL *u in self.audioFiles) { NSString *k = ZPChaveDaLinha(u); if (![self.estacaoDesmarcadas containsObject:k]) [ficaram addObject:k]; }
@@ -5844,7 +5847,7 @@ static NSArray<NSString *> *ZPRegraDaEstacao(NSString *semente) {
     __weak typeof(self) fraco = self;
     task.terminationHandler = ^(NSTask *acabou) {
         [[NSFileManager defaultManager] removeItemAtPath:ficheiro error:NULL];
-        dispatch_async(dispatch_get_main_queue(), ^{ if (acabou.terminationStatus == 0) [fraco.conversa verSeHaPergunta]; });
+        dispatch_async(dispatch_get_main_queue(), ^{ if (acabou.terminationStatus == 0) [fraco trazerPergunta]; });
     };
     NSError *erro = nil;
     if (![task launchAndReturnError:&erro]) { NSLog(@"[Génio] %@", erro.localizedDescription); [[NSFileManager defaultManager] removeItemAtPath:ficheiro error:NULL]; }
@@ -6495,12 +6498,12 @@ static void ZPLembrar(NSString *gesto, NSString *faixa, NSString *lista, double 
 
 // O estudo, uma vez por dia: que fados partilham a música, o que não soa ao
 // género que traz escrito, e o que há a perguntar sobre isso. Fica tudo em
-// genio/memoria.sqlite; as perguntas fá-las a Joana na conversa.
+// genio/memoria.sqlite; as perguntas fá-las a Joana na janela delas.
 - (void)porAJoanaAEstudar {
     static NSString *const kUltimoEstudo = @"ZPUltimoEstudoDaJoana";
-    if (self.genioTask || self.curaTask || self.isRecording || self.conversa.window.visible || NSProcessInfo.processInfo.lowPowerModeEnabled) return;   // um modelo de cada vez na memória
+    if (self.genioTask || self.curaTask || self.isRecording || self.conversa.window.visible || self.joana.acordada || NSProcessInfo.processInfo.lowPowerModeEnabled) return;   // um modelo de cada vez na memória
     NSDate *ultimo = [[NSUserDefaults standardUserDefaults] objectForKey:kUltimoEstudo];
-    if ([ultimo isKindOfClass:[NSDate class]] && [[NSCalendar currentCalendar] isDateInToday:ultimo]) return;
+    if ([ultimo isKindOfClass:[NSDate class]] && [[NSCalendar currentCalendar] isDateInToday:ultimo]) { [self perguntaDoDia]; return; }
     NSURL *genio = [[NSBundle mainBundle] URLForResource:@"genio" withExtension:nil];
     NSString *pasta = [self loadSongsDirectoryPath];
     NSFileManager *fm = [NSFileManager defaultManager];
@@ -6521,7 +6524,9 @@ static void ZPLembrar(NSString *gesto, NSString *faixa, NSString *lista, double 
         dispatch_async(dispatch_get_main_queue(), ^{
             if (fraco.genioTask == acabou) fraco.genioTask = nil;
             // Interrompido por uma gravação, tenta-se outra vez na meia hora seguinte.
-            if (acabou.terminationReason == NSTaskTerminationReasonExit) [[NSUserDefaults standardUserDefaults] setObject:[NSDate date] forKey:kUltimoEstudo];
+            if (acabou.terminationReason != NSTaskTerminationReasonExit) return;
+            [[NSUserDefaults standardUserDefaults] setObject:[NSDate date] forKey:kUltimoEstudo];
+            [fraco perguntaDoDia];
         });
     };
     NSError *erro = nil;
@@ -6629,23 +6634,54 @@ static void ZPLembrar(NSString *gesto, NSString *faixa, NSString *lista, double 
     return [self isPlaybackEngaged] && self.currentTrackURL ? ZPChaveDaLinha(self.currentTrackURL) : nil;
 }
 
-- (void)falarComAJoana:(id)sender {
-    // O estudo carrega os mesmos modelos: a par da conversa, ficavam duas vezes na
-    // memória. Interrompido assim, não conta como feito e recomeça noutra meia hora.
-    [self.genioTask terminate];
-    if (!self.conversa) {
-        self.conversa = [[ZPConversaWindowController alloc] initComPasta:[self loadSongsDirectoryPath]];
+- (ZPJoana *)aJoana {
+    if (!self.joana) {
         __weak typeof(self) fraco = self;
-        self.conversa.aGravar = ^BOOL { return fraco.isRecording; };
-        self.conversa.aTocar = ^NSString *{ return [fraco linhaATocar]; };
-        self.conversa.dizer = ^(NSString *texto) {
+        self.joana = [[ZPJoana alloc] initComPasta:[self loadSongsDirectoryPath]];
+        self.joana.aGravar = ^BOOL { return fraco.isRecording; };
+        // O estudo carrega os mesmos modelos: a par da conversa, ficavam duas vezes na
+        // memória. Interrompido assim, não conta como feito e recomeça noutra meia hora.
+        self.joana.antesDosModelos = ^{ [fraco.genioTask terminate]; };
+        self.joana.dizer = ^(NSString *texto) {
             if (texto.length) [fraco dizer:texto]; else [fraco calarAJoana];
         };
-        self.conversa.lerSafari = ^NSArray<NSString *> *(NSInteger *erro) { return ZPAbaDoSafari(erro); };
+        self.joana.lerSafari = ^NSArray<NSString *> *(NSInteger *erro) { return ZPAbaDoSafari(erro); };
+    }
+    return self.joana;
+}
+
+- (void)falarComAJoana:(id)sender {
+    if (!self.conversa) {
+        __weak typeof(self) fraco = self;
+        self.conversa = [[ZPConversaWindowController alloc] initComJoana:[self aJoana]];
+        self.conversa.aTocar = ^NSString *{ return [fraco linhaATocar]; };
         self.conversa.tocarLista = ^(NSURL *lista) { [fraco loadM3UPlaylist:lista]; };
+        self.joana.conversa = self.conversa;
     }
     [self.conversa showWindow:self];
     [self.conversa.window makeKeyAndOrderFront:self];
+}
+
+- (ZPPerguntasWindowController *)asPerguntas {
+    if (!self.perguntas) {
+        self.perguntas = [[ZPPerguntasWindowController alloc] initComJoana:[self aJoana]];
+        self.joana.perguntas = self.perguntas;
+    }
+    return self.perguntas;
+}
+
+- (void)verAsPerguntas:(id)sender { [[self asPerguntas] trazerPergunta:NO]; }
+
+// Ela reparou em qualquer coisa que ele acabou de fazer: pergunta já.
+- (void)trazerPergunta { if (!self.isRecording) [[self asPerguntas] trazerPergunta:YES]; }
+
+// Das outras, uma por dia; fechada a janela, só volta no dia seguinte.
+- (void)perguntaDoDia {
+    static NSString *const kUltimaPergunta = @"ZPUltimaPerguntaDaJoana";
+    NSDate *ultima = [[NSUserDefaults standardUserDefaults] objectForKey:kUltimaPergunta];
+    if (self.isRecording || self.perguntas.window.visible || ([ultima isKindOfClass:[NSDate class]] && [[NSCalendar currentCalendar] isDateInToday:ultima])) return;
+    [[NSUserDefaults standardUserDefaults] setObject:[NSDate date] forKey:kUltimaPergunta];
+    [self trazerPergunta];
 }
 
 - (void)encherOMenuDoGenio {
@@ -6661,6 +6697,10 @@ static void ZPLembrar(NSString *gesto, NSString *faixa, NSString *lista, double 
                                                    action:self.isRecording ? NULL : @selector(falarComAJoana:) keyEquivalent:@""];
     falar.target = self;
     [self.menuDoGenio addItem:falar];
+    NSMenuItem *perguntas = [[NSMenuItem alloc] initWithTitle:NSLocalizedString(@"ask_menu", @"Perguntas da Joana…")
+                                                       action:self.isRecording ? NULL : @selector(verAsPerguntas:) keyEquivalent:@""];
+    perguntas.target = self;
+    [self.menuDoGenio addItem:perguntas];
     [self.menuDoGenio addItem:[NSMenuItem separatorItem]];
     NSMenuItem *ensinar = [[NSMenuItem alloc] initWithTitle:self.licaoTask ? NSLocalizedString(@"genius_reading", @"A Joana está a ler…")
                                                                            : NSLocalizedString(@"genius_teach", @"Ensinar à Joana a página do Safari")

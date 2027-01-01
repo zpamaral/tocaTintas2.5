@@ -57,7 +57,7 @@ extension Cerebro {
     func responderDaEstacao(_ semente: String, _ o: String, _ valor: String) -> String? {
         let chave = String(semente.dropFirst("estacao|".count)), v = String(o.drop { $0 != ":" }.dropFirst()), deArtista = o.hasPrefix("artista:")
         let nome = daLinha(chave).map { "«\(semParenteses(M[$0].titulo))»" } ?? "essa faixa"
-        if valor == "não" { return "Então enganei-me na razão. Diz-me tu o que lhes faltava, que eu gosto de saber." }
+        if valor == "não" { return "Então enganei-me na razão, e não faço regra nenhuma." }
         guard valor == "sim" else { return nil }
         var todas = (try? Data(contentsOf: ficheiroDasRegras)).flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [String: [String: Any]] ?? [:]
         var r = todas[chave] ?? [:]

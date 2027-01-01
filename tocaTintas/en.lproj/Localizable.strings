@@ -300,6 +300,16 @@
 "talk_waking" = "Waking up…";
 "talk_failed" = "Joana could not answer. Try again.";
 "talk_small" = "Without the large model, Joana is less talkative.";
+"talk_queue" = "%@ (%lu waiting)";
+"ask_menu" = "Joana’s Questions…";
+"ask_title" = "Joana’s Questions";
+"ask_comment" = "Comment, if you like (write it before answering):";
+"ask_another" = "Another Question";
+"ask_none" = "I have nothing else to ask you.";
+"ask_melody" = "Melody";
+"ask_genre" = "Genre";
+"ask_station" = "Station";
+"ask_adjective" = "Adjective";
 "genius_lessons" = "Show Lessons in Finder";
 "genius_nothing" = "Joana could not read Safari.";
 "genius_nothing_info" = "Open the page in Safari, leave that tab in front and try again.";

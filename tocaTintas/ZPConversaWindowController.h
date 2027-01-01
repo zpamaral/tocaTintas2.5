@@ -23,30 +23,23 @@ SOFTWARE.
 //  ZPConversaWindowController.h
 //  tocaTintas
 //
-//  A conversa com a Joana: escreve-se-lhe, ela responde, e de vez em quando é
-//  ela que pergunta. Quem pensa é o «genio conversar», um processo à parte, que
-//  só existe enquanto se conversa e nunca durante uma gravação.
+//  A conversa com a Joana: ele fala, ela responde. As perguntas dela têm janela
+//  própria (ZPPerguntasWindowController), e nada do que aqui se escreve se
+//  prende a uma delas.
 //
 
-#import <Cocoa/Cocoa.h>
+#import "ZPJoana.h"
 
 NS_ASSUME_NONNULL_BEGIN
 
-@interface ZPConversaWindowController : NSWindowController
+@interface ZPConversaWindowController : ZPJanelaDaJoana
 
-- (instancetype)initComPasta:(NSString *)pasta;
+- (instancetype)initComJoana:(ZPJoana *)joana;
 
-@property (nonatomic, copy, nullable) BOOL (^aGravar)(void);
 @property (nonatomic, copy, nullable) NSString *_Nullable (^aTocar)(void);   // a linha que toca: caminho ou «musica:…»
-@property (nonatomic, copy, nullable) void (^dizer)(NSString *texto);        // em voz alta; @"" manda calar
 @property (nonatomic, copy, nullable) void (^tocarLista)(NSURL *lista);
 
-// A aba à frente no Safari: @[endereço, título, texto]; nil se não deu. erro = −1743 quando falta a licença.
-@property (nonatomic, copy, nullable) NSArray<NSString *> *_Nullable (^lerSafari)(NSInteger *erro);
-
 - (void)reverPagina:(NSString *)texto titulo:(NSString *)titulo;   // a prosa de uma página, na folha de revisão
-- (void)verSeHaPergunta;   // a Joana reparou em qualquer coisa: se a janela estiver à vista, pergunta já
-- (void)calar;   // vai gravar-se: o processo acaba já
 
 @end
 
