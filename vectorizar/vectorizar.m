@@ -44,6 +44,8 @@
 //        Sai com 3 se a semente não tiver assinatura.
 //    vectorizar medir BASE [--minutos N] [--par N]
 //        As medidas de cada música (tempo, tom, dinâmica…): ver «Medir».
+//    vectorizar escutar PID [calado]
+//        As notas do que o processo PID (o Música) está a tocar: ver «Escutar».
 //    vectorizar mapear BASE MAPA
 //    vectorizar falhou MAPA PID
 //    vectorizar importar BASE lista.tsv saída
@@ -66,6 +68,9 @@
 //        -framework CoreML -framework AudioToolbox -framework Accelerate -lsqlite3
 //
 
+#import <CoreAudio/CoreAudio.h>
+#import <CoreAudio/AudioHardwareTapping.h>
+#import <CoreAudio/CATapDescription.h>
 #import <Foundation/Foundation.h>
 #import <CoreML/CoreML.h>
 #import <AudioToolbox/AudioToolbox.h>
@@ -1064,6 +1069,88 @@ static BOOL ZPMedirMono(const float *x, NSUInteger n, ZPMedidas *m) {
     }
     free(ataque); free(nivel); free(centro); free(plano); free(porSeg);
     return temSom;
+}
+
+#pragma mark - Escutar o Música
+
+// As notas do que o Música está a tocar, para as faixas que não têm ficheiro. O
+// som fica só na memória, e deita-se fora assim que as notas estão tiradas.
+// Acaba quando a entrada diz «fim» (escreve as notas: 12 bytes por segundo, até
+// 300 s) ou se fecha sem o dizer (a faixa foi saltada: não escreve nada).
+typedef struct { float *mono; NSUInteger maximo, n, mudas; double taxa; _Atomic BOOL cheio; } ZPEscuta;
+
+static OSStatus ZPEscutarBloco(AudioObjectID d, const AudioTimeStamp *t, const AudioBufferList *e, const AudioTimeStamp *te, AudioBufferList *s, const AudioTimeStamp *ts, void *cliente) {
+    ZPEscuta *u = cliente;
+    if (!e || e->mNumberBuffers == 0 || !e->mBuffers[0].mData || u->cheio) return noErr;
+    const AudioBuffer *b = &e->mBuffers[0];
+    const UInt32 canais = b->mNumberChannels ?: 1, tramas = b->mDataByteSize / (4 * canais);
+    const float *x = b->mData, *y = e->mNumberBuffers > 1 ? e->mBuffers[1].mData : NULL;
+    for (UInt32 i = 0; i < tramas; ++i) {
+        float v = canais > 1 ? 0.5f * (x[i * canais] + x[i * canais + 1]) : y ? 0.5f * (x[i] + y[i]) : x[i];
+        // Os zeros do arranque e das pausas não são música: só se aceitam dois segundos seguidos.
+        if (v == 0) { if (u->n == 0 || ++u->mudas > (NSUInteger)(2 * u->taxa)) continue; } else u->mudas = 0;
+        if (u->n >= u->maximo) { u->cheio = YES; break; }
+        u->mono[u->n++] = v;
+    }
+    return noErr;
+}
+
+typedef struct { const float *x; UInt32 faltam; } ZPPorConverter;
+static OSStatus ZPDarAoConversor(AudioConverterRef c, UInt32 *pacotes, AudioBufferList *l, AudioStreamPacketDescription **d, void *cliente) {
+    ZPPorConverter *p = cliente;
+    *pacotes = MIN(*pacotes, p->faltam);
+    l->mBuffers[0] = (AudioBuffer){ 1, *pacotes * 4, (void *)p->x };
+    p->x += *pacotes; p->faltam -= *pacotes;
+    return noErr;
+}
+
+static int ZPModoEscutar(pid_t pid, BOOL calado) {
+    AudioObjectID processo = kAudioObjectUnknown, tap = kAudioObjectUnknown, agregado = kAudioObjectUnknown;
+    UInt32 t = sizeof(processo);
+    AudioObjectPropertyAddress e = { kAudioHardwarePropertyTranslatePIDToProcessObject, kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyElementMain };
+    AudioObjectGetPropertyData(kAudioObjectSystemObject, &e, sizeof(pid), &pid, &t, &processo);
+    if (processo == kAudioObjectUnknown) { fprintf(stderr, "escutar: o processo %d não está a tocar\n", pid); return 3; }
+    CATapDescription *descricao = [[CATapDescription alloc] initStereoMixdownOfProcesses:@[ @(processo) ]];
+    descricao.name = @"tocaTintas — ouvido"; descricao.privateTap = YES;
+    if (calado) descricao.muteBehavior = CATapMutedWhenTapped;   // ensaio: escuta sem se ouvir
+    OSStatus estado = AudioHardwareCreateProcessTap(descricao, &tap);
+    if (estado != noErr) { fprintf(stderr, "escutar: sem acesso ao som (%d)\n", (int)estado); return 4; }
+    AudioStreamBasicDescription f = {0};
+    t = sizeof(f); e.mSelector = kAudioTapPropertyFormat;
+    AudioObjectGetPropertyData(tap, &e, 0, NULL, &t, &f);
+    ZPEscuta u = { .taxa = f.mSampleRate > 0 ? f.mSampleRate : 48000.0 };
+    u.maximo = (NSUInteger)(kSegundosMed * u.taxa);
+    u.mono = malloc(u.maximo * sizeof(float));
+    estado = AudioHardwareCreateAggregateDevice((__bridge CFDictionaryRef)@{ @kAudioAggregateDeviceNameKey: @"tocaTintas — ouvido", @kAudioAggregateDeviceUIDKey: NSUUID.UUID.UUIDString,
+        @kAudioAggregateDeviceIsPrivateKey: @YES, @kAudioAggregateDeviceTapAutoStartKey: @YES, @kAudioAggregateDeviceTapListKey: @[ @{ @kAudioSubTapUIDKey: descricao.UUID.UUIDString } ] }, &agregado);
+    AudioDeviceIOProcID proc = NULL;
+    if (estado == noErr) estado = AudioDeviceCreateIOProcID(agregado, ZPEscutarBloco, &u, &proc);
+    if (estado == noErr) estado = AudioDeviceStart(agregado, proc);
+    char linha[16] = {0};
+    const BOOL fim = estado == noErr && fgets(linha, sizeof(linha), stdin) && strncmp(linha, "fim", 3) == 0;
+    if (proc) { AudioDeviceStop(agregado, proc); AudioDeviceDestroyIOProcID(agregado, proc); }
+    if (agregado != kAudioObjectUnknown) AudioHardwareDestroyAggregateDevice(agregado);
+    AudioHardwareDestroyProcessTap(tap);
+    int saida = estado == noErr ? 0 : 4;
+    if (fim && u.n < (NSUInteger)(20 * u.taxa)) { fprintf(stderr, "escutar: só %.0f s com som\n", u.n / u.taxa); saida = 5; }
+    else if (fim) {
+        AudioStreamBasicDescription de = { .mSampleRate = u.taxa, .mFormatID = kAudioFormatLinearPCM, .mFormatFlags = kAudioFormatFlagIsFloat | kAudioFormatFlagIsPacked,
+            .mBytesPerPacket = 4, .mFramesPerPacket = 1, .mBytesPerFrame = 4, .mChannelsPerFrame = 1, .mBitsPerChannel = 32 }, para = de;
+        para.mSampleRate = kTaxaMed;
+        AudioConverterRef c = NULL;
+        UInt32 n = (UInt32)(u.n * kTaxaMed / u.taxa);
+        float *x = malloc(n * sizeof(float));
+        ZPPorConverter p = { u.mono, (UInt32)u.n };
+        AudioBufferList l = { .mNumberBuffers = 1, .mBuffers = {{ 1, n * 4, x }} };
+        ZPMedidas m;
+        if (AudioConverterNew(&de, &para, &c) == noErr && AudioConverterFillComplexBuffer(c, ZPDarAoConversor, &p, &n, &l, NULL) == noErr && ZPMedirMono(x, n, &m))
+            fwrite(m.cromas, 12, (size_t)m.segundos, stdout);
+        else saida = 5;
+        if (c) AudioConverterDispose(c);
+        free(x);
+    }
+    free(u.mono);
+    return saida;
 }
 
 static int ZPModoMedir(NSString *base, double minutos) {
@@ -3315,6 +3402,7 @@ int main(int argc, const char *argv[]) {
         }
         if (args.count == 2 && [args[0] isEqualToString:@"imprimir"]) return ZPModoImprimir(args[1], minutos);
         if (args.count == 2 && [args[0] isEqualToString:@"medir"]) return ZPModoMedir(args[1], minutos);
+        if (args.count >= 2 && [args[0] isEqualToString:@"escutar"]) return ZPModoEscutar(args[1].intValue, args.count > 2 && [args[2] isEqualToString:@"calado"]);
         if (args.count == 2 && [args[0] isEqualToString:@"medir-ficheiro"]) {   // ensaio: as medidas de um ficheiro só
             NSUInteger n = 0;
             float *x = ZPLerParaMedir(args[1], &n);

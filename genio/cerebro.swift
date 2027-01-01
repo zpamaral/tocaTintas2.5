@@ -181,10 +181,29 @@ func noPortuguesDoZP(_ t: String) -> String {
                     [chave, t, sujeito, relacao, objecto, peso, c.congruencia, c.apoio, iso.string(from: Date())])
     }
 
+    // Os fados que já ouviu por inteiro: os ficheiros com esse género, e as
+    // faixas do Música ouvidas enquanto tocavam. Nessas, a etiqueta da Apple não
+    // chega (metade da Fernanda Maria é «Worldwide»): conta também quem canta,
+    // se pelo menos um terço do que cá tem é fado.
+    func fados() -> [Int] {
+        var conta: [String: (fado: Int, todas: Int)] = [:]
+        for i in M.indices where !M[i].linha.isEmpty {
+            conta[simples(M[i].artista), default: (0, 0)].todas += 1
+            if M[i].genero == "Fado" { conta[simples(M[i].artista)]!.fado += 1 }
+        }
+        return M.indices.filter { i in
+            if M[i].linha.isEmpty { return false }
+            if !M[i].linha.hasPrefix("musica:") { return M[i].genero == "Fado" }
+            guard ouvidasDoMusica.contains(M[i].linha) else { return false }
+            let c = conta[simples(M[i].artista)]!
+            return M[i].genero == "Fado" || c.fado >= 2 && c.fado * 3 >= c.todas
+        }
+    }
+
     // 1. Os nomes que já estão escritos.
     func lerNomes() -> Int {
         var n = 0
-        for i in M.indices where !M[i].linha.isEmpty && !M[i].linha.hasPrefix("musica:") && M[i].genero.hasPrefix("Fado") {
+        for i in fados() {
             if let nome = nomeTradicional(i) { memoria.guardar(cancao(i), "melodia", nome, "nome"); n += 1 }
         }
         return n
@@ -193,7 +212,7 @@ func noPortuguesDoZP(_ t: String) -> String {
     // 2. As outras letras de cada melodia. Devolve, para cada fado, a nota
     // contra cada família: quantos desvios acima do que é costume.
     func ouvirMelodias(limite: Date) -> [(fado: Int, familia: String, irma: Int, z: Double, resto: Double)] {
-        let fados = M.indices.filter { M[$0].genero == "Fado" && !M[$0].linha.isEmpty }
+        let fados = fados()
         lerImpressoes(Set(fados))
         let servem = fados.filter { (cromas[$0]?.count ?? 0) >= 240 }
         var notas: [Int: [Float]] = [:]

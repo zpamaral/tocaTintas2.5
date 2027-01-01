@@ -414,7 +414,15 @@ base.cada("SELECT name FROM sqlite_master WHERE name = 'medidas'") { _ in
 }
 // As impressões e as notas segundo a segundo pesam muito: lêem-se só as precisas.
 nonisolated(unsafe) var cromas: [Int: [Float]] = [:]
+// As faixas do Música ouvidas pelo tocaTintas enquanto tocavam (ver ZPOuvidoDoMusica
+// no ZPPrincipal.m): um ficheiro por faixa, 12 bytes por segundo.
+let pastaDasOuvidas = minha.appending(path: "ouvidas")
+let ouvidasDoMusica: Set<String> = Set(((try? FileManager.default.contentsOfDirectory(atPath: pastaDasOuvidas.path)) ?? [])
+    .filter { $0.hasSuffix(".notas") }.map { "musica:" + $0.dropLast(6) })
 func lerImpressoes(_ quais: Set<Int>) {
+    for i in quais where cromas[i] == nil && ouvidasDoMusica.contains(M[i].linha) {
+        if let d = try? Data(contentsOf: pastaDasOuvidas.appending(path: M[i].linha.dropFirst(7) + ".notas")), d.count % 12 == 0 { cromas[i] = d.map { Float($0) } }
+    }
     let quais = quais.filter { impressao[$0] == nil || cromas[$0] == nil }
     if quais.isEmpty { return }
     base.cada("SELECT musica, cromas FROM medidas WHERE cromas IS NOT NULL") { s in

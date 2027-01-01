@@ -473,6 +473,8 @@ static dispatch_queue_t ZPFilaDaPaginaATocar(void);
 @property (nonatomic, copy, nullable) NSString *listaNome;  // o nome da M3U8 a tocar, para a memória do génio
 @property (nonatomic, strong) NSTask *genioTask;            // o «genio propor» em curso
 @property (nonatomic, strong) NSMenu *menuDoGenio;
+@property (nonatomic, strong, nullable) NSTask *ouvidoTask;     // o «vectorizar escutar» da linha do Música que está a tocar
+@property (nonatomic, copy, nullable) NSString *ouvidoPid;      // a última linha que se escutou, ou se decidiu não escutar
 @property (nonatomic, strong, nullable) ZPConversaWindowController *conversa;
 @property (nonatomic, strong, nullable) NSTask *licaoTask;  // o «genio aprender» em curso
 @property (nonatomic, strong, nullable) AVSpeechSynthesizer *vozDoGenio;
@@ -2354,6 +2356,7 @@ static AudioObjectID ZPColunasIntegradas(void) {
         [self.associarTask terminate];
         [self.genioTask terminate];
         [self.licaoTask terminate];
+        [self acabarDeOuvir:NO];
         [self.conversa calar];
         [self.vozDoGenio stopSpeakingAtBoundary:AVSpeechBoundaryImmediate];   // senão ficava gravada
     }
@@ -4459,6 +4462,8 @@ static const NSTimeInterval kPlayCountThreshold = 5.0;
 }
 
 static void ZPLembrar(NSString *gesto, NSString *faixa, NSString *_Nullable lista, double parte);   // definido em «O génio»
+static NSURL *ZPPastaDoGenio(void);
+static NSURL *ZPVectorizar(void);
 static NSString *ZPChaveDaLinha(NSURL *url);
 
 // Counting playback times
@@ -4978,9 +4983,74 @@ static NSString *ZPLinhaDoURL(NSURL *url) {
     return [NSString stringWithFormat:@"#EXTINF:-1,%@\nmusica:%@", nome, pid];
 }
 
+// A Joana ouve as faixas do Música enquanto tocam: das que não têm ficheiro só
+// há o excerto da loja, que não chega para lhes conhecer a melodia. Tiram-se as
+// notas de cada segundo e o som deita-se fora, sem passar pelo disco. Ficam em
+// genio/ouvidas/<persistent ID>.notas. Só se ouve do princípio, uma vez por
+// faixa, e nunca durante uma gravação. Se o tocaTintas morrer, a entrada do
+// ajudante fecha-se e ele sai sozinho.
+- (void)ouvirALinhaDoMusica:(NSString *)pid posicao:(double)posicao duracao:(double)duracao {
+    if ([self.ouvidoPid isEqualToString:pid]) return;
+    [self acabarDeOuvir:NO];
+    self.ouvidoPid = pid;
+    NSURL *pasta = [ZPPastaDoGenio() URLByAppendingPathComponent:@"ouvidas" isDirectory:YES];
+    NSURL *notas = [pasta URLByAppendingPathComponent:[pid stringByAppendingPathExtension:@"notas"]];
+    NSURL *vectorizar = ZPVectorizar();
+    NSRunningApplication *musica = [NSRunningApplication runningApplicationsWithBundleIdentifier:@"com.apple.Music"].firstObject;
+    if (self.isRecording || posicao > 5.0 || duracao < 30.0 || !vectorizar || !musica || [notas checkResourceIsReachableAndReturnError:NULL]) return;
+    NSTask *task = [[NSTask alloc] init];
+    NSPipe *saida = [NSPipe pipe];
+    task.executableURL = vectorizar;
+    task.arguments = @[ @"escutar", [NSString stringWithFormat:@"%d", musica.processIdentifier] ];
+    task.qualityOfService = NSQualityOfServiceUtility;
+    task.standardInput = [NSPipe pipe];
+    task.standardOutput = saida;
+    task.standardError = [NSFileHandle fileHandleWithNullDevice];
+    const double esperados = MIN(duracao - posicao, 300.0);
+    task.terminationHandler = ^(NSTask *acabou) {   // 3600 bytes no máximo: cabem no cano
+        NSData *d = [saida.fileHandleForReading readDataToEndOfFileAndReturnError:NULL];
+        const double ouvidos = d.length / 12.0;
+        if (acabou.terminationStatus != 0 || ouvidos < 20.0) return;
+        // Andou-se para trás ou para diante na faixa: as notas não são as da música.
+        if (fabs(ouvidos - esperados) > MAX(8.0, 0.05 * esperados)) { NSLog(@"[Ouvido] %@: ouvi %.0f s de %.0f, não guardo.", pid, ouvidos, esperados); return; }
+        [[NSFileManager defaultManager] createDirectoryAtURL:pasta withIntermediateDirectories:YES attributes:nil error:NULL];
+        [d writeToURL:notas options:NSDataWritingAtomic error:NULL];
+        NSLog(@"[Ouvido] %@: %.0f s de notas.", pid, ouvidos);
+    };
+    NSError *erro = nil;
+    if (![task launchAndReturnError:&erro]) { NSLog(@"[Ouvido] %@", erro.localizedDescription); return; }
+    self.ouvidoTask = task;
+}
+
+// O mesmo para o que se põe a tocar no próprio Música. Chama-se antes de
+// musicaPosicao e musicaDuracao mudarem: ainda dizem onde ia a faixa anterior.
+// As do catálogo fora da biblioteca («URL track») ficam de fora: o persistent ID
+// delas muda a cada reprodução, e o génio não teria a quem dar as notas.
+- (void)ouvirOQueOMusicaToca:(NSDictionary *)m {
+    NSString *pid = [m[@"pid"] uppercaseString];
+    const BOOL parado = [m[@"estado"] isEqualToString:@"stopped"] || !m[@"titulo"];
+    if (self.ouvidoPid && (parado || ![pid isEqualToString:self.ouvidoPid])) {
+        [self acabarDeOuvir:self.musicaDuracao > 0.0 && [self posicaoEstimadaDoMusica] >= self.musicaDuracao - 6.0];
+    }
+    if (parado || !pid.length || ![m[@"estado"] isEqualToString:@"playing"] || [m[@"classe"] isEqualToString:@"URL track"]) return;
+    [self ouvirALinhaDoMusica:pid posicao:[m[@"posicao"] doubleValue] duracao:[m[@"duracao"] doubleValue]];
+}
+
+// No fim da faixa as notas aproveitam-se; saltada ou parada, não.
+- (void)acabarDeOuvir:(BOOL)inteira {
+    NSTask *task = self.ouvidoTask;
+    self.ouvidoTask = nil;
+    self.ouvidoPid = nil;
+    if (!task) return;
+    NSFileHandle *entrada = [task.standardInput fileHandleForWriting];
+    if (inteira && task.running) [entrada writeData:[@"fim\n" dataUsingEncoding:NSUTF8StringEncoding] error:NULL];
+    [entrada closeAndReturnError:NULL];
+}
+
 // Larga a faixa que o Música estava a tocar a mando da lista. Primeiro
 // esquece-se, depois pára-se: a paragem não pode passar por fim de faixa.
 - (void)largarOMusicaDaLista {
+    [self acabarDeOuvir:NO];
     [self.fimDaLinhaDoMusica invalidate];
     self.fimDaLinhaDoMusica = nil;
     if (!self.pidDoMusicaDaLista) return;
@@ -5075,6 +5145,7 @@ static NSString *ZPLinhaDoURL(NSURL *url) {
         self.musicaDaListaTocou = YES;
         self.musicaDaListaPosicaoVista = MAX(self.musicaDaListaPosicaoVista, [m[@"posicao"] doubleValue]);
         [self marcarOFimDaLinhaDoMusica:pid faltam:[m[@"duracao"] doubleValue] - [m[@"posicao"] doubleValue]];
+        [self ouvirALinhaDoMusica:pid posicao:[m[@"posicao"] doubleValue] duracao:[m[@"duracao"] doubleValue]];
         return NO;
     }
     [self.fimDaLinhaDoMusica invalidate];
@@ -5121,6 +5192,7 @@ static NSString *ZPLinhaDoURL(NSURL *url) {
         // biblioteca: pára-se. A meio, foi quem ouve que escolheu outra coisa.
         acabou = pertoDoFim || [self linhaDoMusicaChegouAoFim:pid];
     }
+    [self acabarDeOuvir:acabou];
     self.pidDoMusicaDaLista = nil;
     if (!acabou) {                     // parada ou trocada à mão: a lista larga o Música
         if (!self.musicaDaListaDoCatalogo) [self confirmarMaisTardeOFimDaLinha:pid pedidaEm:self.musicaDaListaPedidaEm];
@@ -5208,6 +5280,7 @@ static NSString *ZPLinhaDoURL(NSURL *url) {
         forte.fimDaLinhaDoMusica = nil;
         if (acertar) { [forte actualizarOMusicaNaJanela]; return; }
         ZPLembrar(@"tocou", [@"musica:" stringByAppendingString:pid], forte.listaNome, -1);
+        [forte acabarDeOuvir:YES];
         forte.pidDoMusicaDaLista = nil;
         ZPMusicCommand(@"stop");
         forte.musicaATocar = NO;
@@ -14335,6 +14408,7 @@ static BOOL ZPEDoCatalogo(NSDictionary *m) {
         }
     }
     if ([self acompanharALinhaDoMusica:m]) return;   // a linha da lista acabou: segue a lista
+    if (m && !self.pidDoMusicaDaLista) [self ouvirOQueOMusicaToca:m];
     // Sem resposta não é parado: fica o que está à vista, a barra segue pelo
     // relógio local, e volta-se a perguntar daqui a cinco segundos. Só à
     // terceira falha seguida se desiste — até ao próximo aviso do Música.
