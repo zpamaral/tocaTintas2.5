@@ -4983,6 +4983,20 @@ static NSString *ZPLinhaDoURL(NSURL *url) {
     return [NSString stringWithFormat:@"#EXTINF:-1,%@\nmusica:%@", nome, pid];
 }
 
+// O nome do ficheiro das notas: o persistent ID ou, nas do catálogo fora da
+// biblioteca («URL track»), em que ele muda a cada reprodução, um resumo do
+// artista, do álbum e do título. O genio.swift faz a mesma conta.
+static NSString *ZPNomeDasNotas(NSDictionary *m) {
+    if (![m[@"classe"] isEqualToString:@"URL track"]) return [m[@"pid"] uppercaseString];
+    NSString *t = [NSString stringWithFormat:@"%@\n%@\n%@", m[@"artista"] ?: @"", m[@"album"] ?: @"", m[@"titulo"] ?: @""];
+    NSData *bytes = [t.precomposedStringWithCanonicalMapping.lowercaseString dataUsingEncoding:NSUTF8StringEncoding];
+    unsigned char resumo[CC_SHA1_DIGEST_LENGTH];
+    CC_SHA1(bytes.bytes, (CC_LONG)bytes.length, resumo);
+    NSMutableString *r = [NSMutableString stringWithString:@"catalogo-"];
+    for (int k = 0; k < 8; k++) [r appendFormat:@"%02x", resumo[k]];
+    return r;
+}
+
 // A Joana ouve as faixas do Música enquanto tocam: das que não têm ficheiro só
 // há o excerto da loja, que não chega para lhes conhecer a melodia. Tiram-se as
 // notas de cada segundo e o som deita-se fora, sem passar pelo disco. Ficam em
@@ -5024,17 +5038,15 @@ static NSString *ZPLinhaDoURL(NSURL *url) {
 
 // O mesmo para o que se põe a tocar no próprio Música. Chama-se antes de
 // musicaPosicao e musicaDuracao mudarem: ainda dizem onde ia a faixa anterior.
-// As do catálogo fora da biblioteca («URL track») ficam de fora: o persistent ID
-// delas muda a cada reprodução, e o génio não teria a quem dar as notas.
 - (void)ouvirOQueOMusicaToca:(NSDictionary *)m {
-    NSString *pid = [m[@"pid"] uppercaseString];
+    NSString *pid = ZPNomeDasNotas(m);
     const BOOL parado = [m[@"estado"] isEqualToString:@"stopped"] || !m[@"titulo"];
     // A última da fila não dá lugar a outra: o Música volta ao princípio dela e
     // pára («Fado das Mágoas», 2027-01-01). A repetida também volta ao princípio.
     const BOOL noFim = self.musicaDuracao > 0.0 && [self posicaoEstimadaDoMusica] >= self.musicaDuracao - 6.0;
     const BOOL voltou = noFim && [m[@"posicao"] doubleValue] < 6.0;
     if (self.ouvidoPid && (parado || voltou || ![pid isEqualToString:self.ouvidoPid])) [self acabarDeOuvir:noFim];
-    if (parado || !pid.length || ![m[@"estado"] isEqualToString:@"playing"] || [m[@"classe"] isEqualToString:@"URL track"]) return;
+    if (parado || !pid.length || ![m[@"estado"] isEqualToString:@"playing"]) return;
     [self ouvirALinhaDoMusica:pid posicao:[m[@"posicao"] doubleValue] duracao:[m[@"duracao"] doubleValue]];
 }
 
@@ -5147,7 +5159,7 @@ static NSString *ZPLinhaDoURL(NSURL *url) {
         self.musicaDaListaTocou = YES;
         self.musicaDaListaPosicaoVista = MAX(self.musicaDaListaPosicaoVista, [m[@"posicao"] doubleValue]);
         [self marcarOFimDaLinhaDoMusica:pid faltam:[m[@"duracao"] doubleValue] - [m[@"posicao"] doubleValue]];
-        [self ouvirALinhaDoMusica:pid posicao:[m[@"posicao"] doubleValue] duracao:[m[@"duracao"] doubleValue]];
+        [self ouvirALinhaDoMusica:ZPNomeDasNotas(m) posicao:[m[@"posicao"] doubleValue] duracao:[m[@"duracao"] doubleValue]];
         return NO;
     }
     [self.fimDaLinhaDoMusica invalidate];

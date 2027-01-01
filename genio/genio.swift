@@ -20,6 +20,7 @@
 //  Compila-se com o genio/compilar.sh, para Resources/.
 
 import Accelerate
+import CryptoKit
 import Foundation
 import FoundationModels
 import SQLite3
@@ -417,11 +418,24 @@ nonisolated(unsafe) var cromas: [Int: [Float]] = [:]
 // As faixas do Música ouvidas pelo tocaTintas enquanto tocavam (ver ZPOuvidoDoMusica
 // no ZPPrincipal.m): um ficheiro por faixa, 12 bytes por segundo.
 let pastaDasOuvidas = minha.appending(path: "ouvidas")
-let ouvidasDoMusica: Set<String> = Set(((try? FileManager.default.contentsOfDirectory(atPath: pastaDasOuvidas.path)) ?? [])
-    .filter { $0.hasSuffix(".notas") }.map { "musica:" + $0.dropLast(6) })
+// O nome é o persistent ID ou, nas do catálogo fora da biblioteca, o resumo que
+// a aplicação faz do artista, do álbum e do título (ZPNomeDasNotas).
+let ouvidasDoMusica: [Int: URL] = {
+    var porNome: [String: URL] = [:], r: [Int: URL] = [:]
+    for u in (try? FileManager.default.contentsOfDirectory(at: pastaDasOuvidas, includingPropertiesForKeys: nil)) ?? [] where u.pathExtension == "notas" { porNome[u.deletingPathExtension().lastPathComponent] = u }
+    if porNome.isEmpty { return r }
+    for (pid, i) in doPid { if let u = porNome[pid] { r[i] = u } }
+    base.cada("SELECT pid, musica, artista, album, titulo FROM faixas_musica WHERE musica IS NOT NULL") { s in
+        guard let i = indice[texto(s, 1)], r[i] == nil else { return }
+        let t = "\(texto(s, 2))\n\(texto(s, 3))\n\(texto(s, 4))".precomposedStringWithCanonicalMapping.lowercased()
+        let resumo = "catalogo-" + Insecure.SHA1.hash(data: Data(t.utf8)).prefix(8).map { String(format: "%02x", $0) }.joined()
+        if let u = porNome[texto(s, 0).uppercased()] ?? porNome[resumo] { r[i] = u }
+    }
+    return r
+}()
 func lerImpressoes(_ quais: Set<Int>) {
-    for i in quais where cromas[i] == nil && ouvidasDoMusica.contains(M[i].linha) {
-        if let d = try? Data(contentsOf: pastaDasOuvidas.appending(path: M[i].linha.dropFirst(7) + ".notas")), d.count % 12 == 0 { cromas[i] = d.map { Float($0) } }
+    for i in quais where cromas[i] == nil && ouvidasDoMusica[i] != nil {
+        if let d = try? Data(contentsOf: ouvidasDoMusica[i]!), d.count % 12 == 0 { cromas[i] = d.map { Float($0) } }
     }
     let quais = quais.filter { impressao[$0] == nil || cromas[$0] == nil }
     if quais.isEmpty { return }

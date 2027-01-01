@@ -235,7 +235,7 @@ func noPortuguesDoZP(_ t: String) -> String {
         return M.indices.filter { i in
             if M[i].linha.isEmpty { return false }
             if !M[i].linha.hasPrefix("musica:") { return M[i].genero == "Fado" }
-            guard ouvidasDoMusica.contains(M[i].linha) else { return false }
+            guard ouvidasDoMusica[i] != nil else { return false }
             let c = conta[simples(M[i].artista)]!
             return M[i].genero == "Fado" || c.fado >= 2 && c.fado * 3 >= c.todas
         }
@@ -243,6 +243,7 @@ func noPortuguesDoZP(_ t: String) -> String {
 
     // 1. Os nomes que já estão escritos.
     func lerNomes() -> Int {
+        if getenv("ZP_PROVA") != nil { aviso("ouvidas: " + ouvidasDoMusica.keys.map { "\(M[$0].artista) — \(M[$0].titulo)" }.sorted().joined(separator: "; ") + "\nentram no estudo: \(fados().filter { ouvidasDoMusica[$0] != nil }.count)") }
         var n = 0
         for i in fados() {
             if let nome = nomeTradicional(i) { memoria.guardar(cancao(i), "melodia", nome, "nome"); n += 1 }
