@@ -439,7 +439,11 @@ static const NSTimeInterval kZPPaciencia = 10 * 60;   // sem conversa, o modelo 
         if (!d.count) { [forte terPaciencia]; return; }
         if (!(forte.aGravar && forte.aGravar())) [forte acordar];
         if (!forte.task) { [forte escrever:NSLocalizedString(@"talk_not_kept", @"Não ficou guardado: a Joana está calada. Copia o texto daqui:") de:nil]; [forte escrever:fica de:nil]; return; }
-        if (d[@"guardar"]) { forte.aPensar = YES; [forte actualizarEstado]; }
+        if (d[@"guardar"]) {   // o texto fica à vista, como qualquer outra fala dele
+            [forte escrever:sobre.length ? [NSString stringWithFormat:@"%@\n%@", sobre, fica] : fica de:NSLocalizedString(@"talk_you", @"Tu")];
+            forte.aPensar = forte.falou = YES;
+            [forte actualizarEstado];
+        }
         [forte mandar:d];
     }];
 }

@@ -730,7 +730,13 @@ func noPortuguesDoZP(_ t: String) -> String {
                 manda(["registada": id]); if let p = proximaPergunta() { manda(["pergunta": p]) }
             } else if let t = (d["guardar"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !t.isEmpty {
                 if let id = d["id"] as? Int { memoria.faz("UPDATE por_rever SET visto = 1 WHERE id = ?", [id]) }
-                manda(await lerRevisto(t, d["sobre"] as? String ?? "", antes: antes)); manda(porRever())
+                let r = await lerRevisto(t, d["sobre"] as? String ?? "", antes: antes)
+                manda(r); manda(porRever())
+                // Faz parte da conversa: sem isto, ele falava do texto e ela não sabia de qual.
+                if let f = r["fim"] as? String {
+                    for (q, x) in [("zp", Self.resumo(t)), ("joana", f)] { memoria.faz("INSERT INTO conversa (quem, texto, quando) VALUES (?, ?, ?)", [q, x, iso.string(from: Date())]) }
+                    antes += [Self.resumo(t), f]; if antes.count > 12 { antes.removeFirst(2) }
+                }
             } else if let id = d["deitar"] as? Int {
                 memoria.faz("UPDATE por_rever SET visto = 1 WHERE id = ?", [id]); manda(porRever())
             } else if let t = d["adiar"] as? String {
