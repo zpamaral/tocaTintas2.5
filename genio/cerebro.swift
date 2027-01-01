@@ -115,6 +115,7 @@ func porQuem(_ i: Int) -> String { M[i].artista.replacingOccurrences(of: ", ", w
             Não arrumes os fados em «tradicionais» e «puros»: o género não é fixo, e «puro», para o ZP, é quem é fiel ao idioma. Falas \
             sem linguagem de crítico nem de professora, sem elogios ao ZP e sem perguntas no fim. Recebes o que ele disse, o que sabes e o que pensas. Responde-lhe em duas ou três frases, só com isso: \
             não acrescentes nomes, datas nem factos, e não digas que te lembras de ter ouvido. Quem canta não é quem escreveu: não troques intérpretes, compositores e letristas, e se ele pedir nomes dá-os todos. \
+            No que sabes, o que vem entre parênteses rectos é quem escreveu e em que ano: não o copies, e não dês a um o que é de outro. \
             Não lhe atribuas opiniões que ele não deu, nem lhe dês razão sem responderes ao que perguntou. Se o que pensas é uma dúvida, di-la como dúvida.
             """
         var sabe = (notas + lido).joined(separator: "\n- ")
@@ -388,6 +389,8 @@ func noPortuguesDoZP(_ t: String) -> String {
         await digerirAdjectivos(maximo: 40)
         for x in lerTextos() { print("estante: \(x)") }
         await lerLivros(limite: limite)
+        for f in porIdentificar() { await identificar(f) }
+        relatar()
         print("estudar: \(lerNomes()) fados com o nome da música escrito")
         let ouvidos = ouvirMelodias(limite: limite)
         if provar {   // cada canção contra a família dela, sem contar consigo própria
@@ -763,6 +766,8 @@ func noPortuguesDoZP(_ t: String) -> String {
         return Self.corrigida + nome(x) + (errada.map { ", e não de «\(semParenteses(M[$0].titulo))»" } ?? "") + "."
             + (ids.isEmpty ? " Mas não encontro nada guardado no sítio errado: se faltar alguma coisa, diz-ma outra vez." : " Já mudei a nota para lá: «\(ultima.prefix(300))»")
     }
+    // Uma opinião é de quem a teve, e do tempo em que a teve (pedido do ZP, 2027-01-01).
+    static let epocas = "\n\nEntre parênteses rectos está quem escreveu cada leitura, e em que ano. Uma opinião é de quem a escreveu e do seu tempo: a de 1904 mostra como se pensava então, e não como as coisas são. Quando isso pesar, situa-a por palavras tuas («no princípio do século XX, havia quem achasse que…»). Não juntes na mesma afirmação datas ou ideias de autores diferentes, nem dês a um o que é do outro; se não concordarem, di-lo. Numa recensão, distingue o livro recenseado de quem o critica. Não copies os parênteses, nem digas o autor ou o ano se não fizerem falta."
     static let deNome = "\\b(cham(a|ava|avam|am|ou|aram)(-se|-lhe|-no|-na)?|nomes?|alcunhas?|alcunhad[oa]|apelidos?|ofício|profissão)\\b"
     func dizer(_ frase: String, antes: [String], tocar: Int?, pergunta: Int? = nil) async -> [String: Any] {
         if let f = emendar(frase) {
@@ -830,6 +835,7 @@ func noPortuguesDoZP(_ t: String) -> String {
         let lido = pede || aprendeu || ondeLeu || factos.contains(where: { $0.hasPrefix("A letra de «") }) ? [] : await lidoSobre(procura, outros.isEmpty ? ms.map { semParenteses(M[$0[0]].titulo) } + as_.map(\.0) : outros, gente: outros)
         if !outros.isEmpty, lido.isEmpty, !pede, !aprendeu, !ondeLeu { notas += "\nNão tens nada sobre \(enumerar(outros)): se não o souberes ao certo, diz-lhe simplesmente que não sabes, e não fales de outra coisa." }
         if !lido.isEmpty { notas += "\n\nDo que leste, e que pode ou não responder:\n- " + lido.joined(separator: "\n- ") }
+        if lido.contains(where: { $0.hasPrefix("[") }) { notas += Self.epocas }
         if getenv("ZP_PROVA") != nil { aviso("SABE:\n- " + factos.map { String($0.prefix(260)) }.joined(separator: "\n- ")) }
         let contexto = notas + " " + antes.joined(separator: " ") + " " + frase
         paraTreino = (Self.quemE, (antes + [frase + notas + "]"]).joined(separator: "\n\n"))
@@ -850,11 +856,11 @@ func noPortuguesDoZP(_ t: String) -> String {
             r.enumerateSubstrings(in: r.startIndex..., options: .bySentences) { f, _, _, _ in if let f, f.range(of: cerimonia, options: .regularExpression) == nil { frases.append(f) } }
             r = frases.joined()
         }
-        r = noPortuguesDoZP(r)
+        r = noPortuguesDoZP(r.replacingOccurrences(of: "\\s*\\[[^\\]]{0,120}\\]", with: "", options: .regularExpression))
         // «Onde leste?» responde-se com os títulos certos; o resto diz-se à maneira dela.
         if !ondeLeu, r.count >= 8 {
             let dita = noPortuguesDoZP(fala.articular(r, frase: frase, notas: factos, lido: lido, antes: antes))
-            let pensado = r, serve = { (t: String) in t.range(of: cerimonia, options: .regularExpression) == nil && self.duvidosas(t, contexto + " " + pensado).isEmpty }
+            let pensado = r, serve = { (t: String) in !t.contains("[") && t.range(of: cerimonia, options: .regularExpression) == nil && self.duvidosas(t, contexto + " " + pensado).isEmpty }
             // A uma pergunta, a voz não pode deixar cair a resposta: «o destino ou a sina» perdia-se ao dizê-lo.
             func chaves(_ t: String) -> Set<String> { Set(palavras(t).split(separator: " ").map(String.init).filter { $0.count > 3 }) }
             let primeira = chaves(String(pensado.prefix { !".!?".contains($0) })).subtracting(chaves(frase))

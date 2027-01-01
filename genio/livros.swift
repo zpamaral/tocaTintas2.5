@@ -100,7 +100,7 @@ extension Cerebro {
 
     // Continua de onde ia: um livro só de imagens leva minutos.
     @discardableResult func lerLivros(limite: Date, ate maximo: Int = .max) async -> [String] {
-        abrirEstante()
+        abrirEstante(); colunaDaMarca()
         let pdfs = daEstante(["pdf"])
         var mudou = false, dito: [String] = []
         // O que se tirou da estante deixa de contar.
@@ -256,6 +256,27 @@ extension Cerebro {
             }
             if !partes.contains(where: { $0.count > 3 && falado.contains(" \($0) ") }) { nota[id] = nil }
         }
+        // Quem escreveu um livro da estante não diz lá o próprio nome: «o que achava o Seldes
+        // do jazz?» procura-se no livro dele, e aí até «jazz» e «fado» contam.
+        var dele_ = Set<Int>(), livrosDele: [String] = []
+        let perguntada = " " + palavras(frase) + " "
+        memoria.faz("SELECT ficheiro, autor FROM livros WHERE COALESCE(autor, '') <> ''") { s in
+            let a = self.palavras(texto(s, 1)), apelido = a.split(separator: " ").last.map(String.init) ?? a
+            if a.contains(" "), perguntada.contains(" \(a) ") || apelido.count > 4 && perguntada.contains(" \(apelido) ") && frase.contains(apelido.prefix(1).uppercased() + apelido.dropFirst()) { livrosDele.append(texto(s, 0)) }
+        }
+        for livro in livrosDele {
+            let doNome = Set(palavras(deQuemE(livro)).split(separator: " ").map(String.init))
+            var conta: [Int: Double] = [:], procuradas = Set(peso.keys)
+            for w in frase.split(whereSeparator: { !$0.isLetter }).map({ palavras(Self.forma(String($0))) }) where w.count > 3 && !Self.vazias.contains(w) && !doNome.contains(w) { procuradas.insert("\"\(w)\"") }
+            var total = 1.0
+            memoria.faz("SELECT COUNT(*) FROM passagens WHERE livro = ?", [livro]) { total = max(1, sqlite3_column_double($0, 0)) }
+            for q in procuradas {
+                var quais: [Int] = []
+                memoria.faz("SELECT rowid FROM passagens WHERE passagens MATCH ? AND livro = ?", [q, livro]) { quais.append(Int(sqlite3_column_int64($0, 0))) }
+                for id in quais { conta[id, default: 0] += (peso[q] ?? 1) * log(1 + total / Double(quais.count)) }
+            }
+            for (id, v) in conta { nota[id] = 3 * v; dele_.insert(id) }   // foi por ele que se perguntou
+        }
         // Perguntando-se por alguém ou por uma canção, só serve o que fale deles: pela
         // Ada de Castro vinha a Custódia Maria, só por ser de fados (2027-01-01).
         var chamados: [String] = []
@@ -266,7 +287,7 @@ extension Cerebro {
         }
         let antesDosNomes = nota
         if !chamados.isEmpty {
-            for id in Array(nota.keys) {
+            for id in Array(nota.keys) where !dele_.contains(id) {
                 var t = ""
                 memoria.faz("SELECT p.texto || ' ' || COALESCE((SELECT q.texto FROM passagens q WHERE q.rowid = p.rowid - 1 AND q.livro = p.livro), '') FROM passagens p WHERE p.rowid = ?", [id]) { t = " " + self.palavras(Self.forma(texto($0, 0))) + " " }
                 if !chamados.contains(where: { t.contains(" \($0) ") }) { nota[id] = nil }
@@ -277,6 +298,9 @@ extension Cerebro {
         let sozinhas = nota
         // Um livro que fala do assunto fala dele em passagens seguidas: as vizinhas apoiam-se.
         for (k, v) in nota { nota[k] = v + 0.3 * (sozinhas[k - 1] ?? 0) + 0.3 * (sozinhas[k + 1] ?? 0) }
+        var donos = Set<String>()
+        for m in nota.sorted(by: { ($0.value, $1.key) > ($1.value, $0.key) }).prefix(10) { memoria.faz("SELECT livro FROM passagens WHERE rowid = ?", [m.key]) { donos.insert(texto($0, 0)) } }
+        for f in porIdentificar() where donos.contains(f) { await identificar(f) }
         var r: [String] = [], tamanho = 0, usadas = Set<Int>()
         var melhores = Array(nota.sorted { ($0.value, $1.key) > ($1.value, $0.key) }.prefix(4))
         // Dez candidatas pelas palavras; depois ela lê-as de uma vez, e diz quais respondem.
@@ -298,9 +322,10 @@ extension Cerebro {
                 memoria.faz("SELECT p.texto, l.titulo, CASE WHEN p.livro LIKE 'colado:%' THEN 0 ELSE p.pagina END, p.livro = (SELECT livro FROM passagens WHERE rowid = ?), p.livro FROM passagens p JOIN livros l ON l.ficheiro = p.livro WHERE p.rowid = ?", [m.key, id]) { s in
                     if sqlite3_column_int(s, 3) == 0 { return }
                     let deQue = assunto[texto(s, 4)].map { texto(s, 0).hasPrefix("Sobre ") ? "" : "Sobre \($0): " } ?? ""
-                    r.append(deQue + texto(s, 0)); tamanho += r.last!.count
+                    let dono = self.deQuemE(texto(s, 4))
+                    r.append((dono.isEmpty ? "" : "[\(dono)] ") + deQue + texto(s, 0)); tamanho += r.last!.count
                     let pagina = sqlite3_column_int(s, 2), f = texto(s, 1) + (pagina > 0 ? ", p. \(pagina)" : "")
-                    self.lidas.append((f, r.last!))
+                    self.lidas.append((f, deQue + texto(s, 0)))
                     aviso("  \(f): \(r.last!.prefix(90))")
                 }
             }

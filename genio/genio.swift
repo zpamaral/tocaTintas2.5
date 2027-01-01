@@ -1045,7 +1045,7 @@ if ["estudar", "conversar", "lembrar", "reparar", "estante"].contains(args[1]) {
     case "estante":   // lê o que houver de novo e diz o que lá está; com --provar N, vê se o torna a encontrar
         for x in c.lerTextos() { print(x) }
         if args.contains("--provar") { fim = await c.provarEstante(opcao("--provar", 10), opcaoDeTexto("--livro") ?? "", opcaoDeTexto("--perguntas")) }
-        else { await c.lerLivros(limite: Date() + 60); c.relatar(); print((try? String(contentsOf: relatoDaEstante, encoding: .utf8)) ?? ""); fim = 0 }
+        else { await c.lerLivros(limite: Date() + 60); for f in c.porIdentificar() { await c.identificar(f) }; c.relatar(); print((try? String(contentsOf: relatoDaEstante, encoding: .utf8)) ?? ""); fim = 0 }
     case "reparar":   // o que o ZP tirou de uma estação: {semente, ficaram, sairam}
         if args.count > 3, let l = lerJSON(URL(filePath: args[3]), Cerebro.Limpeza.self) { if let p = c.reparar(l) { print(p) }; fim = 0 } else { fim = 2 }
     case "lembrar": fim = args.count > 3 ? c.lembrar(args[3]) : 2

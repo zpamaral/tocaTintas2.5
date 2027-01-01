@@ -239,7 +239,8 @@ extension Cerebro {
     // e só depois se corta. Calar-se é melhor do que um lugar-comum.
     func travar(_ dita: String, ideia: String, frase: String, sabido: String, notas: String, outra: (String) -> String?) -> String {
         func maus(_ t: String) -> [String] {
-            var m = lugaresComuns(t, frase: frase, sabido: sabido)
+            // O que se conta de um livro não é lugar-comum: cortava-se o que o Pimentel dizia da Severa.
+            var m = notas.contains(Cerebro.epocas) && frase.contains("?") ? [] : lugaresComuns(t, frase: frase, sabido: sabido)
             for f in bordoes(t, frase: frase, notas: notas) where !m.contains(f) { m.append(f) }
             for f in Self.frases(t) where !m.contains(f) && adjectivoAbusado(f, sabido: sabido) != nil { m.append(f) }
             // A resposta a uma pergunta directa é muitas vezes previsível, e está certa:

@@ -28,12 +28,12 @@ extension Cerebro {
     }
     func marca(_ u: URL) -> String {
         let a = try? FileManager.default.attributesOfItem(atPath: u.path)
-        return "\((a?[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0)|\(a?[.size] as? Int ?? 0)"
+        return "\((a?[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0)|\(a?[.size] as? Int ?? 0)|2"   // o 2 é da maneira de ler: mudando ela, relê-se tudo
     }
     func colunaDaMarca() {
-        var ha = false
-        memoria.faz("SELECT 1 FROM pragma_table_info('livros') WHERE name = 'marca'") { _ in ha = true }
-        if !ha { memoria.faz("ALTER TABLE livros ADD COLUMN marca TEXT") }
+        var ha = Set<String>()
+        memoria.faz("SELECT name FROM pragma_table_info('livros')") { ha.insert(texto($0, 0)) }
+        for c in ["marca", "autor", "ano", "tipo"] where !ha.contains(c) { memoria.faz("ALTER TABLE livros ADD COLUMN \(c) TEXT") }
     }
     func esquecerLivro(_ f: String) { memoria.faz("DELETE FROM passagens WHERE livro = ?", [f]); memoria.faz("DELETE FROM livros WHERE ficheiro = ?", [f]) }
 
@@ -66,11 +66,22 @@ extension Cerebro {
         if ["txt", "md", "text"].contains(u.pathExtension.lowercased()) {
             t = (try? String(contentsOf: u, encoding: .utf8)) ?? (try? String(contentsOf: u, encoding: .utf16)) ?? (try? String(contentsOf: u, encoding: .windowsCP1252))
         } else { t = (try? NSAttributedString(url: u, options: [:], documentAttributes: nil))?.string }
-        guard let t, t.contains(where: { $0.isLetter }) else { aviso("estante: não percebi \(f)"); return 0 }
-        var titulo = u.deletingPathExtension().lastPathComponent, autor = "", sobre = "", linhas = t.components(separatedBy: .newlines)
+        guard var t, t.contains(where: { $0.isLetter }) else { aviso("estante: não percebi \(f)"); return 0 }
+        var titulo = u.deletingPathExtension().lastPathComponent, autor = "", sobre = "", ano = ""
+        // Dos livros do Project Gutenberg, só o livro: o rosto diz quem o escreveu, e a licença não interessa a ninguém.
+        if let de = t.range(of: "\\*\\*\\* ?START OF (THE|THIS) PROJECT GUTENBERG[^\\n]*\\n", options: .regularExpression) {
+            let rosto = String(t[..<de.lowerBound])
+            func campo(_ c: String) -> String { rosto.range(of: "(?m)^\(c): *[^\\r\\n]+", options: .regularExpression).map { rosto[$0].dropFirst(c.count + 1).trimmingCharacters(in: .whitespaces) } ?? "" }
+            if !campo("Title").isEmpty { titulo = campo("Title") }
+            autor = campo("Author")
+            ano = campo("Original publication").firstMatch(of: #/\b(1[5-9]\d\d|20\d\d)\b/#).map { String($0.1) } ?? ""   // «Release date» é a do ficheiro
+            t = String(t[de.upperBound...])
+            if let ate = t.range(of: "\\*\\*\\* ?END OF (THE|THIS) PROJECT GUTENBERG", options: .regularExpression) { t = String(t[..<ate.lowerBound]) }
+        }
+        var linhas = t.components(separatedBy: .newlines)
         while let l = linhas.first {
-            if let m = l.firstMatch(of: #/^\s*(Título|Autora?|Sobre)\s*:\s*(.+?)\s*$/#) {
-                if m.1 == "Título" { titulo = String(m.2) } else if m.1 == "Sobre" { sobre = String(m.2) } else { autor = String(m.2) }
+            if let m = l.firstMatch(of: #/^\s*(Título|Autora?|Sobre|Ano)\s*:\s*(.+?)\s*$/#) {
+                if m.1 == "Título" { titulo = String(m.2) } else if m.1 == "Sobre" { sobre = String(m.2) } else if m.1 == "Ano" { ano = String(m.2) } else { autor = String(m.2) }
             } else if !l.trimmingCharacters(in: .whitespaces).isEmpty { break }
             linhas.removeFirst()
         }
@@ -78,7 +89,7 @@ extension Cerebro {
         if bs.isEmpty { return 0 }
         memoria.faz("BEGIN")
         esquecerLivro(f)
-        memoria.faz("INSERT INTO livros (ficheiro, titulo, paginas, lidas, marca) VALUES (?,?,1,1,?)", [f, titulo + (autor.isEmpty ? "" : ", de \(autor)"), marca(u)])
+        memoria.faz("INSERT INTO livros (ficheiro, titulo, paginas, lidas, marca, autor, ano) VALUES (?,?,1,1,?,NULLIF(?, ''),NULLIF(?, ''))", [f, titulo + (autor.isEmpty ? "" : ", de \(autor)"), marca(u), autor, ano])
         for (k, b) in bs.enumerated() {
             // De quem ou de que se fala: à cabeça, para uma canção; em cada passagem que o não diga, para o resto.
             let x = sobre.isEmpty || (sobre.hasPrefix("«") ? k > 0 : (" " + palavras(b) + " ").contains(" " + palavras(sobre) + " ")) ? b : (sobre.hasPrefix("«") ? "Sobre " : "") + sobre + ": " + b
@@ -138,14 +149,71 @@ extension Cerebro {
         return t.count <= Self.kComprido || tudo.contains(" \(titulo) ") || tudo.contains(" \(palavras(String(m.2))) ") ? sobre : ""
     }
 
+    // Quem escreveu, quando, e que espécie de texto é: lê-se no rosto, uma vez. O modelo
+    // procura, mas só fica o que estiver lá escrito; o ano que os outros livros lhe derem
+    // vale mais do que o lido numa digitalização (o de 1903 lia-se «1908», 2027-01-01).
+    func identificar(_ f: String) async {
+        var titulo = "", autor: String?, ano: String?, tipo: String?, ha = false
+        memoria.faz("SELECT titulo, autor, ano, tipo FROM livros WHERE ficheiro = ?", [f]) { s in
+            func v(_ i: Int32) -> String? { sqlite3_column_type(s, i) == SQLITE_NULL ? nil : texto(s, i) }
+            ha = true; titulo = texto(s, 0); autor = v(1); ano = v(2); tipo = v(3)
+        }
+        guard ha, tipo == nil, fala.encefalo != nil else { return }
+        var rosto = ""
+        memoria.faz("SELECT texto FROM passagens WHERE livro = ? AND texto NOT LIKE '%Google%' ORDER BY rowid LIMIT 10", [f]) { if rosto.count < 3600 { rosto += texto($0, 0) + "\n" } }
+        memoria.faz("SELECT texto FROM passagens WHERE livro = ? ORDER BY rowid DESC LIMIT 1", [f]) { rosto += "[…]\n" + texto($0, 0).suffix(500) }
+        let tudo = (f as NSString).deletingPathExtension + "\n" + titulo + "\n" + rosto
+        let r = await fala.responder(["Ficheiro: \(f)\nTítulo: \(titulo)\n\nPrimeiras páginas, e o fim:\n\(rosto)"], """
+            Identifica este texto. Escreve só três linhas:
+            AUTOR: quem ESCREVEU este texto, só o nome. Numa recensão é quem a assina, e não o autor do livro de que ela fala. Se não se souber: nada
+            ANO: o ano em que este texto foi publicado pela primeira vez, se lá estiver escrito; não serve o de um livro citado nem o de um livro recenseado. Se não se souber: nada
+            TIPO: em poucas palavras e em português: livro, tese, artigo, notas, ou «recensão de» e a obra
+            """, temperatura: 0, maximo: 90, aParte: true) ?? ""
+        if r.isEmpty { return }
+        func linha(_ k: String) -> String {
+            let x = r.components(separatedBy: "\n").first { $0.hasPrefix(k + ":") }?.dropFirst(k.count + 1).trimmingCharacters(in: CharacterSet(charactersIn: " .«»")) ?? ""
+            return palavras(x) == "nada" ? "" : x
+        }
+        let la = " " + palavras(tudo) + " "
+        if autor == nil { let a = linha("AUTOR"); autor = !a.isEmpty && a.count < 60 && palavras(a).split(separator: " ").allSatisfy({ la.contains(" \($0) ") }) ? a : "" }
+        if ano == nil {
+            let a = linha("ANO"); ano = a.wholeMatch(of: #/1[5-9]\d\d|20\d\d/#) != nil && tudo.contains(a) ? a : ""
+            if let m = (f as NSString).deletingPathExtension.firstMatch(of: #/\((1[5-9]\d\d|20\d\d)\)/#) { ano = String(m.1) }   // o ZP pô-lo no nome
+            else if let n = autor, n.contains(" ") {
+                var votos: [String: Int] = [:]
+                memoria.faz("SELECT texto FROM passagens WHERE livro <> ? AND passagens MATCH ?", [f, "\"\(palavras(Self.forma(n)))\""]) {
+                    for m in texto($0, 0).matches(of: #/\p{L},? \((1[5-9]\d\d|20\d\d)/#) where texto($0, 0)[..<m.range.upperBound].dropLast(5).trimmingCharacters(in: CharacterSet(charactersIn: " ,(")).hasSuffix(n) { votos[String(m.1), default: 0] += 1 }
+                }
+                if let v = votos.max(by: { ($0.value, $1.key) < ($1.value, $0.key) }) { ano = v.key }
+            }
+        }
+        memoria.faz("UPDATE livros SET autor = ?, ano = ?, tipo = ? WHERE ficheiro = ?", [autor ?? "", ano ?? "", String(linha("TIPO").prefix(90)), f])
+    }
+    func porIdentificar() -> [String] {
+        var l: [String] = []
+        memoria.faz("SELECT ficheiro FROM livros WHERE tipo IS NULL AND lidas > 0 AND ficheiro NOT LIKE 'colado:%'") { l.append(texto($0, 0)) }
+        return l
+    }
+    // «Alberto Pimentel, 1904», para pôr à frente de cada passagem; vazio nos textos colados.
+    func deQuemE(_ f: String) -> String {
+        var q = ""
+        memoria.faz("SELECT COALESCE(autor, ''), COALESCE(ano, ''), COALESCE(tipo, '') FROM livros WHERE ficheiro = ? AND ficheiro NOT LIKE 'colado:%'", [f]) { s in
+            let a = texto(s, 0), n = texto(s, 1), t = texto(s, 2)
+            q = a.isEmpty && n.isEmpty ? "autor e ano desconhecidos" : (a.isEmpty ? "autor desconhecido" : a) + ", " + (n.isEmpty ? "sem data" : n)
+            if t.lowercased().hasPrefix("recens") { q += ", numa \(t.prefix(1).lowercased() + t.dropFirst())" }
+        }
+        return q
+    }
+
     // O que há na estante, e quanto de cada livro lá ficou.
     func relatar() {
         var l = ["O que a Joana leu, \(Date().formatted(date: .abbreviated, time: .shortened)). Este ficheiro é ela que o escreve.", ""]
-        memoria.faz("SELECT l.ficheiro, l.titulo, l.paginas, l.lidas, COUNT(p.rowid) FROM livros l LEFT JOIN passagens p ON p.livro = l.ficheiro WHERE l.ficheiro NOT LIKE 'colado:%' GROUP BY l.ficheiro ORDER BY l.ficheiro") { s in
+        memoria.faz("SELECT l.ficheiro, l.titulo, l.paginas, l.lidas, COUNT(p.rowid), l.tipo FROM livros l LEFT JOIN passagens p ON p.livro = l.ficheiro WHERE l.ficheiro NOT LIKE 'colado:%' GROUP BY l.ficheiro ORDER BY l.ficheiro") { s in
             let f = texto(s, 0), pdf = f.lowercased().hasSuffix(".pdf"), n = sqlite3_column_int(s, 2), lidas = sqlite3_column_int(s, 3)
-            l.append("\(f)\n    «\(texto(s, 1))»: \(sqlite3_column_int(s, 4)) passagens, " + (pdf ? lidas < n ? "\(lidas) de \(n) páginas lidas; o resto lê-se no estudo" : "\(n) páginas; índices, notas soltas e páginas ilegíveis ficaram de fora" : "o texto todo"))
+            l.append("\(f)\n    «\(texto(s, 1))»: \(sqlite3_column_int(s, 4)) passagens, " + (pdf ? lidas < n ? "\(lidas) de \(n) páginas lidas; o resto lê-se no estudo" : "\(n) páginas; índices, notas soltas e páginas ilegíveis ficaram de fora" : "o texto todo") + (sqlite3_column_type(s, 5) == SQLITE_NULL ? "" : "\n    De: \(self.deQuemE(f))"))
         }
         memoria.faz("SELECT COUNT(*) FROM livros WHERE ficheiro LIKE 'colado:%'") { l.append("\nE \(sqlite3_column_int($0, 0)) textos sobre canções, mostrados na conversa.") }
+        l.append("\nSe o autor ou o ano estiverem errados: num texto, escreve no cimo «Autor:» e «Ano:»; num PDF, põe o ano no nome, entre parênteses.")
         try? (l.joined(separator: "\n") + "\n").write(to: relatoDaEstante, atomically: true, encoding: .utf8)
     }
 
