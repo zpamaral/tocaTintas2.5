@@ -6,7 +6,6 @@
     fonoteca.py importar               importa as contagens do tocaTintas
     fonoteca.py reconciliar PASTA TSV  alimenta a base com uma corrida do verificar_md5V.sh
     fonoteca.py registar [PASTA…]      põe na base o que for novo ou tiver mudado de sítio, sem verificar
-    fonoteca.py migrar                 prepara uma base antiga para as faixas do Música (cópia antes)
     fonoteca.py sincronizar-musica     liga as faixas do Música às músicas e regista o que ele contou
     fonoteca.py ouvir-musica PID TÍTULO ARTISTA ÁLBUM DISCO FAIXA DURAÇÃO
                                        conta uma faixa do catálogo que se ouviu (o tocaTintas, aos 5 s)
@@ -335,7 +334,7 @@ CREATE TABLE contagens_importadas (
 -- As vistas.
 {VISTAS}'''
 
-# As partes que o migrar também cria numa base antiga.
+# As partes do esquema.
 MUSICA = '''
 -- As faixas da biblioteca do Música (os ficheiros do antigo iTunes e as do
 -- catálogo, em streaming), pelo persistent ID, que não muda. É a ponte Música →
@@ -883,11 +882,6 @@ def registar(pastas):
     print(f'\n{len(vistos)} ficheiros nas pastas, {len(novos)} que a base não conhecia pelo caminho.')
     return c.fechar()
 
-# --- migrar ------------------------------------------------------------------
-
-def migrada(db):
-    return db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='faixas_musica'").fetchone() is not None
-
 def executar_varios(db, sql):
     # Um a um, e não com executescript, que faria COMMIT a meio da transacção.
     # Separados pelo próprio SQLite: há «;» dentro de comentários.
@@ -897,40 +891,6 @@ def executar_varios(db, sql):
         if sqlite3.complete_statement(s):
             db.execute(s); s = ''
     if s.strip(' \n'): raise ValueError(f'SQL incompleto: {s[:60]}…')
-
-def migrar():
-    """Uma base de antes das faixas do Música: as tabelas novas, a origem
-    «musica» nas audições (o SQLite não muda um CHECK: a tabela refaz-se, com os
-    mesmos ids) e as vistas novas. Antes, uma cópia inteira da base."""
-    db = sqlite3.connect(BASE, timeout=60, isolation_level=None)
-    if migrada(db): sys.exit('A base já está migrada.')
-    os.makedirs(ESTADO, exist_ok=True)
-    copia = os.path.join(ESTADO, f'fonoteca-antes-de-migrar-{time.strftime("%Y%m%d-%H%M%S")}.sqlite')
-    with sqlite3.connect(copia) as destino: db.backup(destino)
-    print(f'cópia: {copia}')
-    antes = db.execute('SELECT COUNT(*), COALESCE(SUM(id), 0) FROM audicoes').fetchone()
-    db.execute('PRAGMA foreign_keys = OFF')
-    db.execute('BEGIN IMMEDIATE')
-    try:
-        for (v,) in db.execute("SELECT name FROM sqlite_master WHERE type='view'").fetchall():
-            db.execute(f'DROP VIEW "{v}"')
-        executar_varios(db, MUSICA)
-        db.execute('ALTER TABLE audicoes RENAME TO audicoes_antigas')
-        db.execute('DROP INDEX IF EXISTS audicoes_musica')
-        db.execute('DROP INDEX IF EXISTS audicoes_ficheiro')
-        executar_varios(db, AUDICOES)
-        db.execute('INSERT INTO audicoes (id, musica, quando, origem, ficheiro, disco)'
-                   ' SELECT id, musica, quando, origem, ficheiro, disco FROM audicoes_antigas')
-        db.execute('DROP TABLE audicoes_antigas')
-        executar_varios(db, VISTAS)
-        depois = db.execute('SELECT COUNT(*), COALESCE(SUM(id), 0) FROM audicoes').fetchone()
-        if depois != antes: raise RuntimeError(f'as audições não ficaram iguais ({antes} → {depois})')
-        falhas = db.execute('PRAGMA foreign_key_check').fetchall()
-        if falhas: raise RuntimeError(f'referências partidas: {falhas[:5]}')
-        db.execute('COMMIT')
-    except Exception as x:
-        db.execute('ROLLBACK'); sys.exit(f'Migração desfeita, nada mudou: {x}')
-    print(f'migrada: {depois[0]} audições mantidas; faixas_musica e candidatas_musica criadas.')
 
 # --- sincronizar-musica ----------------------------------------------------------
 
@@ -1366,7 +1326,6 @@ def sincronizar_musica():
       pendentes, refaz as candidatas."""
     db = sqlite3.connect(BASE, timeout=60)
     db.execute('PRAGMA foreign_keys = ON')
-    if not migrada(db): sys.exit('A base ainda não tem as faixas do Música: corra antes «fonoteca.py migrar».')
     faixas = ler_musica()
     idx = Indice(db)
     if faixas is None:
@@ -1437,7 +1396,6 @@ def chave_do_catalogo(f):
 def ouvir_musica(pid, titulo, artista, album, disco, faixa, duracao):
     db = sqlite3.connect(BASE, timeout=60)
     db.execute('PRAGMA foreign_keys = ON')
-    if not migrada(db): sys.exit('A base ainda não tem as faixas do Música: corra antes «fonoteca.py migrar».')
     # Se entretanto foi para a biblioteca, conta-a o Música, e o sincronizar traz.
     r = subprocess.run(['/usr/bin/osascript', '-l', 'JavaScript', '-', pid], input=NA_BIBLIOTECA, capture_output=True, text=True)
     if r.stdout.strip() == 'sim':
@@ -1776,7 +1734,6 @@ if __name__ == '__main__':
     elif cmd == 'importar': importar()
     elif cmd == 'reconciliar' and len(sys.argv) == 4: sys.exit(reconciliar(sys.argv[2], sys.argv[3]))
     elif cmd == 'registar': sys.exit(registar(sys.argv[2:]))
-    elif cmd == 'migrar': migrar()
     elif cmd == 'sincronizar-musica': sys.exit(sincronizar_musica())
     elif cmd == 'ouvir-musica' and len(sys.argv) == 9: sys.exit(ouvir_musica(*sys.argv[2:]))
     elif cmd == 'ligar-disco' and len(sys.argv) == 3: sys.exit(fundir_disco(sys.argv[2].lower()))

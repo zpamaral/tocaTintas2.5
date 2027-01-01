@@ -4813,7 +4813,7 @@ static NSString *ZPChaveDaLinha(NSURL *url);
 
 // As reproduções de uma música, pela vista contagens da base: as que vieram do
 // contagens.json, as que o Música tinha quando as suas faixas foram ligadas a
-// ela, e as audições. A vista é a mesma antes e depois do «fonoteca.py migrar».
+// ela, e as audições.
 // nil sem base.
 - (nullable NSNumber *)contagemNaFonoteca:(NSString *)uuid {
     __block NSNumber *n = nil;
@@ -12428,8 +12428,6 @@ static NSString *const kZPAvisoDasLigacoes = @"LigacoesDoMusica";
     __block __weak NSTask *task = nil;   // fraca: o fim do task guarda este bloco
     task = [self correrNaFonoteca:@[@"sincronizar-musica"] depois:^(int estado) {
         if (fraco.sincronizacaoTask == task) fraco.sincronizacaoTask = nil;
-        // Uma base por migrar sai com 1 e fica tudo como estava: só o registo
-        // o diz.
         if (estado == 0) [fraco depoisDaSincronizacao];
         // Acabe como acabar, a janela das ligações deixa de esperar (e relê).
         if (!fraco.sincronizarDepoisDoRegisto) [fraco.ligacoesDoMusica mostrarActualizacao:NO];
@@ -12598,18 +12596,7 @@ static const NSInteger ZPPastasPorVoltaNoAccurateRip = 5;
                                    " verificado_em TEXT NOT NULL,"
                                    " estado_ctdb   TEXT,"               // coincide, nao-coincide, silencio, sem-disco (e os do AccurateRip sem TOC)
                                    " confianca_ctdb INTEGER)", nil);
-            // As colunas do CTDB, numa tabela de antes delas.
-            BOOL temCTDB = NO;
             sqlite3_stmt *st = NULL;
-            if (ZPFonotecaPreparar(db, "SELECT 1 FROM pragma_table_info('accuraterip') WHERE name = 'estado_ctdb'", @[], &st)) {
-                temCTDB = sqlite3_step(st) == SQLITE_ROW;
-            }
-            sqlite3_finalize(st);
-            st = NULL;
-            if (!temCTDB) {
-                ZPFonotecaExecutar(db, "ALTER TABLE accuraterip ADD COLUMN estado_ctdb TEXT", nil);
-                ZPFonotecaExecutar(db, "ALTER TABLE accuraterip ADD COLUMN confianca_ctdb INTEGER", nil);
-            }
             if (ZPFonotecaPreparar(db, "SELECT DISTINCT rtrim(f.caminho, replace(f.caminho, '/', '')) AS pasta FROM ficheiros f"
                                        " WHERE f.caminho IS NOT NULL AND f.formato = 'flac' AND NOT EXISTS ("
                                        "  SELECT 1 FROM accuraterip a WHERE a.md5_audio = f.md5_audio"

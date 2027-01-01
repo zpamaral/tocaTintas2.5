@@ -30,11 +30,6 @@ extension Cerebro {
         let a = try? FileManager.default.attributesOfItem(atPath: u.path)
         return "\((a?[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0)|\(a?[.size] as? Int ?? 0)|2"   // o 2 é da maneira de ler: mudando ela, relê-se tudo
     }
-    func colunaDaMarca() {
-        var ha = Set<String>()
-        memoria.faz("SELECT name FROM pragma_table_info('livros')") { ha.insert(texto($0, 0)) }
-        for c in ["marca", "autor", "ano", "tipo"] where !ha.contains(c) { memoria.faz("ALTER TABLE livros ADD COLUMN \(c) TEXT") }
-    }
     func esquecerLivro(_ f: String) { memoria.faz("DELETE FROM passagens WHERE livro = ?", [f]); memoria.faz("DELETE FROM livros WHERE ficheiro = ?", [f]) }
 
     // Aos bocados, por frases inteiras e sem deitar nada fora: uma lista de datas é tão precisa como a prosa.
@@ -101,7 +96,7 @@ extension Cerebro {
 
     // Os ficheiros de texto novos ou mudados. Diz o que leu, para o ZP o saber.
     @discardableResult func lerTextos() -> [String] {
-        abrirEstante(); colunaDaMarca()
+        abrirEstante()
         let ha = daEstante(Self.deTexto)
         var marcas: [String: String] = [:], dito: [String] = [], mudou = false
         memoria.faz("SELECT ficheiro, COALESCE(marca, '') FROM livros WHERE ficheiro NOT LIKE 'colado:%'") { marcas[texto($0, 0)] = texto($0, 1) }
@@ -122,7 +117,7 @@ extension Cerebro {
 
     // Um texto que não é sobre uma canção fica à vista na estante, onde se emenda e de onde se tira.
     func porNaEstante(_ t: String, _ titulo_: String) -> Int {
-        abrirEstante(); colunaDaMarca()
+        abrirEstante()
         let primeira = t.components(separatedBy: .newlines).map { $0.trimmingCharacters(in: .whitespaces) }.first { !$0.isEmpty } ?? ""
         var nome = !titulo_.isEmpty ? titulo_ : primeira.count <= 80 ? primeira : primeira.split(separator: " ").prefix(8).joined(separator: " ") + "…"
         nome = nome.replacingOccurrences(of: "/", with: "∕").replacingOccurrences(of: ":", with: " —").trimmingCharacters(in: CharacterSet(charactersIn: " ."))

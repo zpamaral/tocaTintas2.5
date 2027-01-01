@@ -21,7 +21,7 @@ extension Cerebro {
     }
 
     func abrirEstante() {
-        memoria.faz("CREATE TABLE IF NOT EXISTS livros (ficheiro TEXT PRIMARY KEY, titulo TEXT NOT NULL, paginas INTEGER NOT NULL, lidas INTEGER NOT NULL DEFAULT 0) WITHOUT ROWID")
+        memoria.faz("CREATE TABLE IF NOT EXISTS livros (ficheiro TEXT PRIMARY KEY, titulo TEXT NOT NULL, paginas INTEGER NOT NULL, lidas INTEGER NOT NULL DEFAULT 0, marca TEXT, autor TEXT, ano TEXT, tipo TEXT) WITHOUT ROWID")
         memoria.faz("CREATE VIRTUAL TABLE IF NOT EXISTS passagens USING fts5 (forma, texto UNINDEXED, livro UNINDEXED, pagina UNINDEXED, tokenize = 'unicode61 remove_diacritics 2')")
     }
 
@@ -102,7 +102,7 @@ extension Cerebro {
 
     // Continua de onde ia: um livro só de imagens leva minutos.
     @discardableResult func lerLivros(limite: Date, ate maximo: Int = .max) async -> [String] {
-        abrirEstante(); colunaDaMarca()
+        abrirEstante()
         let pdfs = daEstante(["pdf"])
         var mudou = false, dito: [String] = []
         // O que se tirou da estante deixa de contar.
