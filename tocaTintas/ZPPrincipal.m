@@ -443,6 +443,7 @@ static dispatch_queue_t ZPFilaDaPaginaATocar(void);
 @property (nonatomic, strong) NSURL *estacaoExcerto;
 @property (nonatomic, copy) NSArray<NSString *> *estacaoQuemE;   // artista, álbum e título do excerto, para o vectorizar
 @property (nonatomic, strong) NSArray<NSURL *> *estacaoFila;              // o que falta tocar, com as desmarcadas (janela «A seguir»)
+@property (nonatomic, strong, nullable) NSTimer *esperaDaLimpeza;
 @property (nonatomic, strong) NSMutableSet<NSString *> *estacaoDesmarcadas;   // as chaves das que não são para tocar
 @property (nonatomic, strong) NSMutableOrderedSet<NSString *> *estacaoPromovidas;   // as que foram arrastadas para cima (o rumo)
 @property (nonatomic, strong) NSMutableOrderedSet<NSString *> *estacaoRejeitadas;   // as desmarcadas, desta vez e das anteriores com a mesma semente
@@ -5707,6 +5708,7 @@ static NSString *ZPNomeDaEstacao(NSString *artista, NSString *titulo, NSString *
         [argumentos addObjectsFromArray:@[@"--artista", quemE[0], @"--album", quemE[1], @"--titulo", quemE[2]]];
     }
     // O que se fez na janela «A seguir» das outras vezes com esta semente.
+    if (!apagar) [argumentos addObjectsFromArray:ZPRegraDaEstacao(semente)];
     NSDictionary<NSString *, NSArray<NSString *> *> *lembrado = apagar ? nil : ZPGestosDasEstacoes()[semente];
     for (NSString *chave in lembrado[@"promovidas"]) [argumentos addObjectsFromArray:@[@"--rumo", chave]];
     for (NSString *chave in lembrado[@"rejeitadas"]) [argumentos addObjectsFromArray:@[@"--longe", chave]];
@@ -5801,6 +5803,53 @@ static NSDictionary<NSString *, NSDictionary<NSString *, NSArray<NSString *> *> 
     return [lido isKindOfClass:[NSDictionary class]] ? lido : @{};
 }
 
+// A regra que o ZP confirmou à Joana para as estações desta semente (escreve-a o
+// génio, em regras-das-estacoes.json): a origem que admite, e quem fica à porta.
+static NSArray<NSString *> *ZPRegraDaEstacao(NSString *semente) {
+    NSData *d = [NSData dataWithContentsOfURL:[ZPPastaDoGenio() URLByAppendingPathComponent:@"regras-das-estacoes.json"]];
+    NSDictionary *todas = d ? [NSJSONSerialization JSONObjectWithData:d options:0 error:NULL] : nil;
+    NSDictionary *r = [todas isKindOfClass:[NSDictionary class]] && semente ? todas[semente] : nil;
+    if (![r isKindOfClass:[NSDictionary class]]) return @[];
+    NSMutableArray<NSString *> *a = [NSMutableArray array];
+    if ([r[@"origem"] isKindOfClass:[NSString class]]) [a addObjectsFromArray:@[@"--origem", r[@"origem"]]];
+    if ([r[@"semArtistas"] isKindOfClass:[NSArray class]]) for (NSString *q in r[@"semArtistas"]) [a addObjectsFromArray:@[@"--sem-artista", q]];
+    return a;
+}
+
+// Limpou-se muita coisa da estação: espera-se que acabe, e a Joana vê se há uma
+// razão que valha a pena perguntar. Guarda-se já o que havia, porque a estação
+// pode mudar entretanto. Com a conversa aberta, a pergunta aparece logo.
+- (void)repararNaLimpeza {
+    NSMutableArray<NSString *> *ficaram = [NSMutableArray array];
+    for (NSURL *u in self.audioFiles) { NSString *k = ZPChaveDaLinha(u); if (![self.estacaoDesmarcadas containsObject:k]) [ficaram addObject:k]; }
+    NSDictionary *d = @{ @"semente": self.estacaoSemente, @"ficaram": ficaram, @"sairam": self.estacaoDesmarcadas.allObjects };
+    [self.esperaDaLimpeza invalidate];
+    __weak typeof(self) fraco = self;
+    self.esperaDaLimpeza = [NSTimer scheduledTimerWithTimeInterval:20.0 repeats:NO block:^(NSTimer *t) { [fraco perguntarPelaLimpeza:d]; }];
+}
+
+- (void)perguntarPelaLimpeza:(NSDictionary *)d {
+    self.esperaDaLimpeza = nil;
+    NSURL *genio = [[NSBundle mainBundle] URLForResource:@"genio" withExtension:nil];
+    NSData *dados = [NSJSONSerialization dataWithJSONObject:d options:0 error:NULL];
+    NSString *ficheiro = [NSTemporaryDirectory() stringByAppendingPathComponent:[NSString stringWithFormat:@"tocaTintas-limpeza-%@.json", NSUUID.UUID.UUIDString]];
+    if (!genio || self.isRecording || ![dados writeToFile:ficheiro atomically:YES]) return;
+    NSTask *task = [[NSTask alloc] init];
+    task.executableURL = genio;
+    task.arguments = @[@"reparar", [self loadSongsDirectoryPath], ficheiro];
+    task.qualityOfService = NSQualityOfServiceUtility;
+    task.standardInput = [NSFileHandle fileHandleWithNullDevice];
+    task.standardOutput = [NSFileHandle fileHandleWithNullDevice];
+    task.standardError = [NSFileHandle fileHandleWithNullDevice];
+    __weak typeof(self) fraco = self;
+    task.terminationHandler = ^(NSTask *acabou) {
+        [[NSFileManager defaultManager] removeItemAtPath:ficheiro error:NULL];
+        dispatch_async(dispatch_get_main_queue(), ^{ if (acabou.terminationStatus == 0) [fraco.conversa verSeHaPergunta]; });
+    };
+    NSError *erro = nil;
+    if (![task launchAndReturnError:&erro]) { NSLog(@"[Génio] %@", erro.localizedDescription); [[NSFileManager defaultManager] removeItemAtPath:ficheiro error:NULL]; }
+}
+
 - (void)lembrarGestosDaEstacao {
     NSString *semente = self.estacaoSemente;
     if (!semente.length) return;   // nasceu de um excerto: não há semente a que os prender
@@ -5860,6 +5909,7 @@ static NSDictionary<NSString *, NSDictionary<NSString *, NSArray<NSString *> *> 
     NSMutableArray<NSString *> *argumentos = [@[@"estacao", base, semente, @"-n", @"26", @"--sem", sem, @"--info", info] mutableCopy];
     [argumentos addObjectsFromArray:ZPArgumentosDasOrigens()];
     [argumentos addObjectsFromArray:ZPStationArguments()];   // Definições ▸ Estação
+    [argumentos addObjectsFromArray:ZPRegraDaEstacao(self.estacaoSemente)];
     for (NSString *chave in self.estacaoPromovidas) [argumentos addObjectsFromArray:@[@"--rumo", chave]];
     for (NSString *chave in self.estacaoRejeitadas) [argumentos addObjectsFromArray:@[@"--longe", chave]];
     if ([[NSFileManager defaultManager] fileExistsAtPath:mapa]) [argumentos addObjectsFromArray:@[@"--mapa", mapa]];
@@ -6016,6 +6066,7 @@ static NSMutableDictionary<NSString *, NSArray<NSString *> *> *ZPLerInfoDaEstaca
     // O que a janela ainda não conhecia (a fila andou entretanto) fica no fim.
     for (NSURL *u in [self filaInteiraDaEstacao]) if (porChave[ZPChaveDaLinha(u)]) [fila addObject:u];
     self.estacaoFila = fila;
+    const BOOL limpou = desmarcadas.count >= 8 && desmarcadas.count > self.estacaoDesmarcadas.count;
     self.estacaoDesmarcadas = [desmarcadas mutableCopy];
     NSInteger actual = self.currentTrackIndex;
     NSArray<NSURL *> *lista = self.audioFiles;
@@ -6023,6 +6074,7 @@ static NSMutableDictionary<NSString *, NSArray<NSString *> *> *ZPLerInfoDaEstaca
                                                 : [NSMutableArray array];
     for (NSURL *u in fila) if (![desmarcadas containsObject:ZPChaveDaLinha(u)]) [nova addObject:u];
     [self trocarAFilaDaEstacaoPor:nova];
+    if (limpou && self.estacaoSemente.length) [self repararNaLimpeza];
 }
 
 #pragma mark A seguir: listas e CD

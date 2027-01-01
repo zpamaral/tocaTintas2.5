@@ -456,7 +456,7 @@ func noPortuguesDoZP(_ t: String) -> String {
         memoria.faz("SELECT id, texto, relacao FROM perguntas WHERE resposta IS NULL OR (resposta = 'não sei' AND respondida_em < ?) ORDER BY peso * COALESCE(apoio, 0.5) DESC LIMIT 1", [haUmMes]) {
             let t = texto($0, 1)
             p = ["id": Int(sqlite3_column_int64($0, 0)), "texto": t]
-            if texto($0, 2) != "adjectivo" { p!["google"] = self.neutra(t) }   // o que ele quer dizer só ele sabe
+            if !["adjectivo", "estacao"].contains(texto($0, 2)) { p!["google"] = self.neutra(t) }   // o que ele quer dizer só ele sabe
         }
         return p
     }
@@ -471,15 +471,18 @@ func noPortuguesDoZP(_ t: String) -> String {
         if let m = t.firstMatch(of: #/^O disco (.+?), não tem género/#) { return "De que género musical é o disco \(m.1)?" + fim }
         return t
     }
-    func responder(_ id: Int, _ valor: String) {
+    @discardableResult func responder(_ id: Int, _ valor: String) -> String? {
+        var dito: String?
         memoria.faz("SELECT sujeito, relacao, objecto, texto FROM perguntas WHERE id = ?", [id]) { s in
             let (a, r, o) = (texto(s, 0), texto(s, 1), texto(s, 2))
             if r == "adjectivo" { self.responderAdjectivo(a, o, valor, texto(s, 3)); return }
+            if r == "estacao" { dito = self.responderDaEstacao(a, o, valor); return }
             self.porFio(a)
             if valor == "sim" { self.memoria.guardar(a, r, o, "zp") }
             if valor == "não" { self.memoria.guardar(a, r == "melodia" ? "não melodia" : r, r == "melodia" ? o : "não é " + o, "zp") }
         }
         memoria.faz("UPDATE perguntas SET resposta = ?, respondida_em = ? WHERE id = ?", [valor, iso.string(from: Date()), id])
+        return dito
     }
 
     // MARK: O tálamo
@@ -836,7 +839,7 @@ func noPortuguesDoZP(_ t: String) -> String {
         while let l = readLine() {
             guard let d = (try? JSONSerialization.jsonObject(with: Data(l.utf8))) as? [String: Any] else { continue }
             if let id = d["responde"] as? Int, let v = d["valor"] as? String {
-                responder(id, v)
+                if let f = responder(id, v) { manda(["fim": f]) }
                 manda(["registada": id]); if let p = proximaPergunta() { manda(["pergunta": p]) }
             } else if let t = (d["guardar"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !t.isEmpty {
                 if let id = d["id"] as? Int { memoria.faz("UPDATE por_rever SET visto = 1 WHERE id = ?", [id]) }
@@ -849,6 +852,8 @@ func noPortuguesDoZP(_ t: String) -> String {
                     for (q, x) in [("zp", Self.resumo(t)), ("joana", f)] { memoria.faz("INSERT INTO conversa (quem, texto, quando) VALUES (?, ?, ?)", [q, x, iso.string(from: Date())]) }
                     antes += [Self.resumo(t), f]; if antes.count > 12 { antes.removeFirst(2) }
                 }
+            } else if d["proxima"] != nil {
+                if let p = proximaPergunta() { manda(["pergunta": p]) }
             } else if let id = d["avalia"] as? Int {
                 avaliar(id, d["preferida"] as? String, &antes); manda(["avaliada": id])
             } else if let id = d["deitar"] as? Int {

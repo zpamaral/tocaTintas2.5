@@ -36,7 +36,7 @@ static const NSTimeInterval kZPPaciencia = 10 * 60;   // sem conversa, o modelo 
 @property (nonatomic, strong) NSTextField *entrada;
 @property (nonatomic, strong) NSTextField *estado;
 @property (nonatomic, strong) NSTextField *pergunta;
-@property (nonatomic, strong) NSStackView *faixaDaPergunta;
+@property (nonatomic, strong) NSStackView *faixaDaPergunta, *faixaDoGoogle;
 @property (nonatomic, strong) NSButton *botaoTocar;
 @property (nonatomic, strong) NSButton *botaoTrazer, *botaoRever;
 @property (nonatomic, copy, nullable) NSString *perguntaAoGoogle;
@@ -105,6 +105,7 @@ static const NSTimeInterval kZPPaciencia = 10 * 60;   // sem conversa, o modelo 
     self.botaoTrazer.hidden = YES;
     NSStackView *google = [NSStackView stackViewWithViews:@[ [NSButton buttonWithTitle:NSLocalizedString(@"talk_google", @"Perguntar ao Google") target:self action:@selector(perguntarAoGoogle:)],
                                                              self.botaoTrazer ]];
+    self.faixaDoGoogle = google;
     self.faixaDaPergunta = [NSStackView stackViewWithViews:@[ self.pergunta, botoes, google ]];
     self.faixaDaPergunta.orientation = NSUserInterfaceLayoutOrientationVertical;
     self.faixaDaPergunta.alignment = NSLayoutAttributeLeading;
@@ -255,6 +256,11 @@ static const NSTimeInterval kZPPaciencia = 10 * 60;   // sem conversa, o modelo 
     if (task.running) [task terminate];
 }
 
+// A meio de uma resposta não se troca a pergunta: ficava ligada à errada. Essa vem a seguir.
+- (void)verSeHaPergunta {
+    if (self.task && self.pronta && !self.aPensar && !self.entrada.stringValue.length && !self.window.attachedSheet) [self mandar:@{ @"proxima": @YES }];
+}
+
 - (void)calar {
     if (!self.task) return;
     const BOOL aMeio = self.aPensar;
@@ -300,6 +306,7 @@ static const NSTimeInterval kZPPaciencia = 10 * 60;   // sem conversa, o modelo 
         self.pergunta.stringValue = p[@"texto"] ?: @"";
         self.faixaDaPergunta.hidden = NO;
         self.perguntaAoGoogle = p[@"google"];
+        self.faixaDoGoogle.hidden = !self.perguntaAoGoogle.length;   // o que só ele sabe não se pergunta ao Google
         self.botaoTrazer.hidden = YES;
     }
     if (r[@"porRever"]) {

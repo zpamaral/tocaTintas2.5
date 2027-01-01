@@ -42,7 +42,7 @@ extension Cerebro {
                 .sorted { M[$0].total > M[$1].total }.prefix(4).map { "«\(semParenteses(M[$0].titulo))», por \(porQuem($0))" }
             guard !o.isEmpty else { return }
             let t = "Na melodia do Fado \(n) cantam-se também \(enumerar(Array(o)))."
-            r.append(t); prontas[t] = "\(enumerar(Array(o.prefix(2)))), que \(o.count > 1 ? "assentam" : "assenta") na mesma melodia"
+            r.append(t); prontas[t] = "\(enumerar(Array(o.prefix(2)))), que se \(o.count > 1 ? "cantam" : "canta") na melodia do Fado \(n)"   // com o nome: o texto pode falar de duas
         }
         for m in ditas.musicas.prefix(2) {
             guard let i = m.first else { continue }

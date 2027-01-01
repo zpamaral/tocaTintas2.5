@@ -1337,6 +1337,8 @@ static NSMutableArray<NSString *> *gLonges;  // --longe: faixas que desmarcou; a
 static NSString *gSem;                       // --sem: ficheiro com as faixas que já tocaram, uma por linha, para não voltarem
 static NSString *gInfo;                      // --info: onde escrever, para cada linha da estação, artista, título, álbum e semelhança
 static NSString *gSementeArtista, *gSementeAlbum, *gSementeTitulo;   // --artista/--album/--titulo no estacao: quem é uma semente que não está na base nem no mapa (o excerto da loja de uma faixa do catálogo)
+static NSString *gOrigemDaSemente;           // --origem: dada pela regra desta estação; manda sobre as outras
+static NSMutableSet<NSString *> *gSemArtistas;   // --sem-artista: quem não entra nesta estação
 static NSString *gOrigens;                   // --origens: o ficheiro das regras de origem (ver «Origens»)
 static NSUInteger gOndas = 5;   // --ondas: em quantas voltas à semente se reparte a estação (1 = por ordem de semelhança)
 static float gDaSemente = 0.2f;        // --da-semente: que parte da estação é do artista da semente (0 = conta como os outros, até --por-artista)
@@ -1802,7 +1804,10 @@ static int ZPModoEstacao(NSString *base, NSString *semente, NSUInteger quantas, 
             NSRange r = [nomeDaSemente rangeOfString:sep options:NSCaseInsensitiveSearch];
             if (r.location != NSNotFound && r.location > 0) doArtista = regrasDosArtistas[ZPChaveDoArtista([nomeDaSemente substringToIndex:r.location], @"")];
         }
-        if (doArtista) {
+        if (gOrigemDaSemente.length) {
+            origemDaSemente = gOrigemDaSemente;
+            admitidas = regrasDasOrigens[gOrigemDaSemente] ?: [NSSet setWithObject:gOrigemDaSemente];
+        } else if (doArtista) {
             admitidas = doArtista;
         } else if (origemDaSemente.length && regrasDasOrigens[origemDaSemente]) {
             admitidas = regrasDasOrigens[origemDaSemente];
@@ -1964,6 +1969,7 @@ static int ZPModoEstacao(NSString *base, NSString *semente, NSUInteger quantas, 
         if ([f[4] isEqualToString:caminhoDaSemente] || [f[0] isEqualToString:semente]) continue;
         if (fora.count && ([fora containsObject:f[0]] || [fora containsObject:f[4]])) continue;   // f[0] das do Música é «musica:PID»
         if (admitidas && ![admitidas containsObject:origemDe[ordem[k]]]) continue;   // de outra origem
+        if (gSemArtistas && [gSemArtistas containsObject:ZPChaveDoArtista(faixas[ordem[k]][1], @"")]) continue;
         NSString *chave = ZPChaveDoTitulo(f[3]);
         if (chave.length && [titulos containsObject:chave]) continue;          // outra versão da mesma canção
         NSString *artista = ZPChaveDoArtista(f[1], f[2]);
@@ -3354,6 +3360,13 @@ int main(int argc, const char *argv[]) {
                 [args removeObjectAtIndex:i];
             } else if ([a isEqualToString:@"--origens"] && i + 1 < args.count) {
                 gOrigens = args[i + 1];
+                [args removeObjectsInRange:NSMakeRange(i, 2)];
+            } else if ([a isEqualToString:@"--origem"] && i + 1 < args.count) {
+                gOrigemDaSemente = args[i + 1].precomposedStringWithCanonicalMapping;
+                [args removeObjectsInRange:NSMakeRange(i, 2)];
+            } else if ([a isEqualToString:@"--sem-artista"] && i + 1 < args.count) {
+                if (!gSemArtistas) gSemArtistas = [NSMutableSet set];
+                [gSemArtistas addObject:ZPChaveDoArtista(args[i + 1].precomposedStringWithCanonicalMapping, @"")];
                 [args removeObjectsInRange:NSMakeRange(i, 2)];
             } else if ([@[@"--rumo", @"--longe", @"--sem", @"--info"] containsObject:a] && i + 1 < args.count) {
                 if ([a isEqualToString:@"--rumo"]) { if (!gRumos) gRumos = [NSMutableArray array]; [gRumos addObject:args[i + 1]]; }
