@@ -25,7 +25,14 @@ static void ZPSoErros(enum ggml_log_level nivel, const char *texto, void *ctx) {
 - (nullable instancetype)initWithModelo:(NSString *)caminho contexto:(uint32_t)contexto {
     if (!(self = [super init])) return nil;
     static dispatch_once_t uma;
-    dispatch_once(&uma, ^{ llama_log_set(ZPSoErros, NULL); llama_backend_init(); });
+    dispatch_once(&uma, ^{
+        // O llama.cpp prende os modelos na memória enquanto se usam e mais três
+        // minutos. Com os dois, chegava-se ao limite de memória presa do sistema, o
+        // coreaudiod já não conseguia prender os tampões do som («mlock failed») e a
+        // Joana calava-se a si própria (2027-01-01).
+        setenv("GGML_METAL_NO_RESIDENCY", "1", 1);
+        llama_log_set(ZPSoErros, NULL); llama_backend_init();
+    });
 
     struct llama_model_params mp = llama_model_default_params();
     mp.n_gpu_layers = 999;

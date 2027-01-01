@@ -6578,6 +6578,9 @@ static void ZPLembrar(NSString *gesto, NSString *faixa, NSString *lista, double 
 }
 
 - (void)falarComAJoana:(id)sender {
+    // O estudo carrega os mesmos modelos: a par da conversa, ficavam duas vezes na
+    // memória. Interrompido assim, não conta como feito e recomeça noutra meia hora.
+    [self.genioTask terminate];
     if (!self.conversa) {
         self.conversa = [[ZPConversaWindowController alloc] initComPasta:[self loadSongsDirectoryPath]];
         __weak typeof(self) fraco = self;
