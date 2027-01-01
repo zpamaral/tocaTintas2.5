@@ -280,6 +280,12 @@
 "talk_review_info" = "Corta e corrige à vontade: só fica na memória dela o que aqui estiver quando guardares.";
 "talk_review_n" = "Rever textos à espera (%@)…";
 "talk_later" = "Mais tarde";
+"talk_good" = "Boa";
+"talk_rather" = "Dizia-o assim…";
+"talk_rather_shown" = "Dirias assim: %@";
+"talk_rather_title" = "Como é que o dirias?";
+"talk_rather_info" = "Ensina-lhe a maneira de falar, e não os factos: esses diz-lhos na conversa.";
+"talk_cancel" = "Cancelar";
 "talk_not_kept" = "Não ficou guardado: a Joana está calada. Copia o texto daqui:";
 "talk_books" = "Livros da Joana no Finder";
 "talk_title" = "Joana";

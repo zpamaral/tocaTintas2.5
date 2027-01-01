@@ -280,6 +280,12 @@
 "talk_review_info" = "Cut and correct freely: only what is here when you keep it goes into her memory.";
 "talk_review_n" = "Review Waiting Texts (%@)…";
 "talk_later" = "Later";
+"talk_good" = "Good one";
+"talk_rather" = "I’d put it this way…";
+"talk_rather_shown" = "You’d put it this way: %@";
+"talk_rather_title" = "How would you put it?";
+"talk_rather_info" = "This teaches her how to speak, not facts: tell her those in the conversation.";
+"talk_cancel" = "Cancel";
 "talk_not_kept" = "Not kept: Joana is silent. Copy the text from here:";
 "talk_books" = "Show Joana’s Books in Finder";
 "talk_title" = "Joana";

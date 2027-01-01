@@ -42,6 +42,9 @@ static const NSTimeInterval kZPPaciencia = 10 * 60;   // sem conversa, o modelo 
 @property (nonatomic, copy, nullable) NSString *perguntaAoGoogle;
 @property (nonatomic, strong, nullable) NSDictionary *paraRever;   // { id, texto, sobre }
 @property (nonatomic, strong) NSButton *emVozAlta;
+@property (nonatomic, strong) NSStackView *faixaDaResposta;        // «Boa» e «Dizia-o assim…»
+@property (nonatomic, strong, nullable) NSNumber *idDoTreino;
+@property (nonatomic, copy, nullable) NSString *ultimaResposta;
 
 @property (nonatomic, strong, nullable) NSTask *task;
 @property (nonatomic, strong, nullable) NSFileHandle *paraEla;
@@ -110,6 +113,13 @@ static const NSTimeInterval kZPPaciencia = 10 * 60;   // sem conversa, o modelo 
     self.botaoTocar = [NSButton buttonWithTitle:NSLocalizedString(@"talk_play", @"Tocar esta lista") target:self action:@selector(tocarALista:)];
     self.botaoTocar.hidden = YES;
 
+    NSButton *boa = [NSButton buttonWithTitle:NSLocalizedString(@"talk_good", @"Boa") target:self action:@selector(acharBoa:)];
+    NSButton *assim = [NSButton buttonWithTitle:NSLocalizedString(@"talk_rather", @"Dizia-o assim…") target:self action:@selector(dizerDeOutraManeira:)];
+    boa.controlSize = assim.controlSize = NSControlSizeSmall;
+    boa.font = assim.font = [NSFont systemFontOfSize:NSFont.smallSystemFontSize];
+    self.faixaDaResposta = [NSStackView stackViewWithViews:@[ boa, assim ]];
+    self.faixaDaResposta.hidden = YES;
+
     self.botaoRever = [NSButton buttonWithTitle:@"" target:self action:@selector(reverOSeguinte:)];
     self.botaoRever.hidden = YES;
 
@@ -131,7 +141,7 @@ static const NSTimeInterval kZPPaciencia = 10 * 60;   // sem conversa, o modelo 
     NSStackView *fundo = [NSStackView stackViewWithViews:@[ self.estado, self.emVozAlta ]];
     fundo.distribution = NSStackViewDistributionEqualSpacing;
 
-    NSStackView *tudo = [NSStackView stackViewWithViews:@[ rolo, self.botaoTocar, self.faixaDaPergunta, self.botaoRever, self.entrada, fundo ]];
+    NSStackView *tudo = [NSStackView stackViewWithViews:@[ rolo, self.faixaDaResposta, self.botaoTocar, self.faixaDaPergunta, self.botaoRever, self.entrada, fundo ]];
     tudo.orientation = NSUserInterfaceLayoutOrientationVertical;
     tudo.alignment = NSLayoutAttributeLeading;
     tudo.spacing = 10;
@@ -301,6 +311,9 @@ static const NSTimeInterval kZPPaciencia = 10 * 60;   // sem conversa, o modelo 
     if (fim) {
         self.aPensar = NO;
         [self escrever:fim de:NSLocalizedString(@"talk_title", @"Joana")];
+        self.idDoTreino = r[@"treino"];   // só as que o modelo escreveu
+        self.ultimaResposta = fim;
+        self.faixaDaResposta.hidden = !self.idDoTreino;
         if (r[@"lista"]) {
             [self escrever:[r[@"faixas"] componentsJoinedByString:@"\n"] de:nil];
             self.lista = [NSURL fileURLWithPath:r[@"lista"]];
@@ -333,6 +346,7 @@ static const NSTimeInterval kZPPaciencia = 10 * 60;   // sem conversa, o modelo 
     NSMutableDictionary *d = [@{ @"fala": fala } mutableCopy];
     NSString *toca = self.aTocar ? self.aTocar() : nil;
     if (toca) d[@"aTocar"] = toca;
+    if (self.idDaPergunta) d[@"pergunta"] = self.idDaPergunta;   // quem responde a escrever não repete o título que tem à vista
     [self mandar:d];
     [self actualizarEstado];
 }
@@ -344,6 +358,57 @@ static const NSTimeInterval kZPPaciencia = 10 * 60;   // sem conversa, o modelo 
     self.idDaPergunta = nil;
     self.faixaDaPergunta.hidden = YES;
     [self mandar:d];
+}
+
+#pragma mark - O que ele acha da resposta
+
+// As notas e as emendas juntam-se na memória dela, para um dia se treinarem os
+// modelos. Não mudam factos: esses ensinam-se na conversa.
+- (void)avaliar:(NSNumber *)numero preferida:(nullable NSString *)preferida {
+    if (!(self.aGravar && self.aGravar())) [self acordar];
+    if (!self.task) { NSBeep(); [self actualizarEstado]; return; }
+    NSMutableDictionary *d = [@{ @"avalia": numero } mutableCopy];
+    if (preferida) d[@"preferida"] = preferida;
+    [self mandar:d];
+    if (preferida) [self escrever:[NSString stringWithFormat:NSLocalizedString(@"talk_rather_shown", @"Dirias assim: %@"), preferida] de:nil];
+    if ([numero isEqual:self.idDoTreino]) { self.idDoTreino = nil; self.faixaDaResposta.hidden = YES; }
+}
+
+- (void)acharBoa:(id)sender {
+    if (self.idDoTreino) [self avaliar:self.idDoTreino preferida:nil];
+}
+
+- (void)dizerDeOutraManeira:(id)sender {
+    NSNumber *numero = self.idDoTreino;
+    NSString *era = self.ultimaResposta;
+    if (!numero || !era || self.window.attachedSheet) return;
+    NSScrollView *rolo = [NSTextView scrollableTextView];
+    rolo.frame = NSMakeRect(0, 0, 460, 160);
+    rolo.borderType = NSBezelBorder;
+    NSTextView *vista = rolo.documentView;
+    vista.string = era;
+    vista.richText = NO;
+    vista.allowsUndo = YES;
+    vista.font = [NSFont systemFontOfSize:NSFont.systemFontSize];
+    vista.textContainerInset = NSMakeSize(6, 8);
+    NSAlert *folha = [[NSAlert alloc] init];
+    folha.messageText = NSLocalizedString(@"talk_rather_title", @"Como é que o dirias?");
+    folha.informativeText = NSLocalizedString(@"talk_rather_info", @"Ensina-lhe a maneira de falar, e não os factos: esses diz-lhos na conversa.");
+    folha.accessoryView = rolo;
+    [folha addButtonWithTitle:NSLocalizedString(@"genius_keep", @"Guardar")];
+    [folha addButtonWithTitle:NSLocalizedString(@"talk_cancel", @"Cancelar")];
+    folha.buttons.firstObject.keyEquivalent = @"";   // o Enter é para escrever no texto
+    folha.buttons.lastObject.keyEquivalent = @"\033";
+    folha.window.initialFirstResponder = vista;
+    [self.paciencia invalidate];
+    __weak typeof(self) fraco = self;
+    [folha beginSheetModalForWindow:self.window completionHandler:^(NSModalResponse r) {
+        __strong typeof(fraco) forte = fraco;
+        if (!forte) return;
+        if (forte.task) [forte terPaciencia];
+        NSString *fica = [vista.string stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+        if (r == NSAlertFirstButtonReturn && fica.length) [forte avaliar:numero preferida:[fica isEqualToString:era] ? nil : fica];
+    }];
 }
 
 #pragma mark - O Google, e a revisão

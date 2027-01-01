@@ -31,6 +31,8 @@ import SQLite3
             CREATE TABLE IF NOT EXISTS melodias (a TEXT NOT NULL, b TEXT NOT NULL, inteira REAL NOT NULL, estrofes REAL NOT NULL, PRIMARY KEY (a, b)) WITHOUT ROWID;
             CREATE TABLE IF NOT EXISTS soa (musica TEXT NOT NULL, estilo TEXT NOT NULL, lugar REAL NOT NULL, PRIMARY KEY (musica, estilo)) WITHOUT ROWID;
             CREATE TABLE IF NOT EXISTS por_rever (id INTEGER PRIMARY KEY, texto TEXT NOT NULL, sobre TEXT NOT NULL, quando TEXT NOT NULL, visto INTEGER NOT NULL DEFAULT 0);
+            CREATE TABLE IF NOT EXISTS treino (id INTEGER PRIMARY KEY, sistema TEXT NOT NULL, pedido TEXT NOT NULL, fala TEXT NOT NULL, resposta TEXT NOT NULL,
+                boa INTEGER, preferida TEXT, quando TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS conversa (id INTEGER PRIMARY KEY, quem TEXT NOT NULL, texto TEXT NOT NULL, quando TEXT NOT NULL);
             """, nil, nil, nil)
     }
@@ -202,7 +204,7 @@ func noPortuguesDoZP(_ t: String) -> String {
     var r = t.replacingOccurrences(of: "*", with: "").replacingOccurrences(of: "!", with: ".").replacingOccurrences(of: " - ", with: " — ").replacingOccurrences(of: "...", with: "…")
     for (a, b) in [("dezesseis", "dezasseis"), ("dezessete", "dezassete"), ("dezenove", "dezanove"), ("[Dd]izeste", "disseste"), ("registro", "registo"), ("\\b([Ee])xat", "$1xact"), ("\\b([Aa])tua(l|is|lmente)\\b", "$1ctua$2"),
                    ("\\b([Pp])roje(t[oa])", "$1rojec$2"), ("([Ss])ele(ç|t)", "$1elec$2"), ("([Dd])ire(ç[ãõ]|t[oa])", "$1irec$2"), ("([Pp])erspetiv", "$1erspectiv"), ("\\b([Aa])(ção|ções)\\b", "$1c$2"), ("([Cc])ole(ç|t[oai])", "$1olec$2"),
-                   ("([Aa])spet", "$1spect"), ("([Aa])feto", "$1fecto"), ("([Aa])rquitet", "$1rquitect"), ("\\b([Óó])timo", "$1ptimo"), ("elé(tric)", "eléc$1"), ("eletr", "electr"), ("([Cc])oleti", "$1olecti"), ("([Oo])bje(t[oai])", "$1bjec$2"), ("([Ss])ubjetiv", "$1ubjectiv"), ("([Ee])spetad", "$1spectad"), ("([Ee])spetácul", "$1spectácul"), ("([Rr])eflet", "$1eflect"), ("([Aa])fetiv", "$1fectiv")] {
+                   ("([Aa])spet", "$1spect"), ("([Aa])feto", "$1fecto"), ("\\b([Ff])ator(es)?\\b", "$1actor$2"), ("([Aa])rquitet", "$1rquitect"), ("\\b([Óó])timo", "$1ptimo"), ("elé(tric)", "eléc$1"), ("eletr", "electr"), ("([Cc])oleti", "$1olecti"), ("([Oo])bje(t[oai])", "$1bjec$2"), ("([Ss])ubjetiv", "$1ubjectiv"), ("([Ee])spetad", "$1spectad"), ("([Ee])spetácul", "$1spectácul"), ("([Rr])eflet", "$1eflect"), ("([Aa])fetiv", "$1fectiv")] {
         r = r.replacingOccurrences(of: a, with: b, options: .regularExpression)
     }
     // Só as aspas do ZP.
@@ -223,6 +225,26 @@ func noPortuguesDoZP(_ t: String) -> String {
     var fio = ""
     func porFio(_ sujeito: String) { if let i = daCancao[sujeito]?.first { fio = "«\(semParenteses(M[i].titulo))», por \(porQuem(i))" } }
     var lidas: [(String, String)] = []
+    // O que se pediu ao modelo para a última resposta: com a nota que o ZP lhe der, é
+    // um exemplo para um treino futuro dos modelos. Fica só neste Mac.
+    var paraTreino: (sistema: String, pedido: String)?
+    func guardarExemplo(_ fala: String, _ r: inout [String: Any]) {
+        guard let p = paraTreino, r["falhou"] == nil, let f = r["fim"] as? String else { return }
+        memoria.faz("INSERT INTO treino (sistema, pedido, fala, resposta, quando) VALUES (?,?,?,?,?)", [p.sistema, p.pedido, fala, f, iso.string(from: Date())])
+        var n = 0
+        memoria.faz("SELECT MAX(id) FROM treino") { n = Int(sqlite3_column_int64($0, 0)) }
+        r["treino"] = n
+    }
+    // «Boa», ou a maneira como ele o diria. Essa passa a ser a que ela relê na conversa.
+    func avaliar(_ id: Int, _ preferida: String?, _ antes: inout [String]) {
+        var era = ""
+        memoria.faz("SELECT resposta FROM treino WHERE id = ?", [id]) { era = texto($0, 0) }
+        guard !era.isEmpty else { return }
+        guard let n = preferida?.trimmingCharacters(in: .whitespacesAndNewlines), !n.isEmpty, n != era else { memoria.faz("UPDATE treino SET boa = 1 WHERE id = ?", [id]); return }
+        memoria.faz("UPDATE treino SET boa = 0, preferida = ? WHERE id = ?", [n, id])
+        memoria.faz("UPDATE conversa SET texto = ? WHERE id = (SELECT MAX(id) FROM conversa WHERE quem = 'joana' AND texto = ?)", [n, era])
+        if let k = antes.lastIndex(of: era) { antes[k] = n }
+    }
     var fontes: [String] = []   // de onde veio o que se leu para a última resposta
     lazy var daCancao: [String: [Int]] = Dictionary(grouping: M.indices.filter { !M[$0].linha.isEmpty }, by: cancao)
     func melodiaDe(_ i: Int) -> String? { memoria.factos("sujeito = ? AND relacao = 'melodia'", [cancao(i)]).first?.objecto }
@@ -401,7 +423,34 @@ func noPortuguesDoZP(_ t: String) -> String {
     // MARK: Perguntas e respostas
 
     // Uma de cada vez; «não sei» volta daí a um mês.
+    // Não se pergunta o que já se sabe: a melodia que entretanto ficou assente, ou a
+    // que um texto revisto pelo ZP já diz. A «Candeia» da Fernanda Maria é também o
+    // «Fado Vitória» dela, e ele teve de responder duas vezes (2027-01-01).
+    func arrumarPerguntas() {
+        memoria.faz("""
+            UPDATE perguntas SET resposta = 'já sabida', respondida_em = ? WHERE resposta IS NULL AND relacao = 'melodia' AND EXISTS
+            (SELECT 1 FROM factos f WHERE f.vale = 1 AND f.sujeito = perguntas.sujeito AND f.origem IN ('zp', 'nome') AND (f.relacao = 'melodia' OR (f.relacao = 'não melodia' AND f.objecto = perguntas.objecto)))
+            """, [iso.string(from: Date())])
+        var textos: [(livro: String, t: String)] = []
+        memoria.faz("SELECT livro, texto FROM passagens WHERE livro LIKE 'colado:%'") { s in
+            let l = texto(s, 0)
+            if textos.last?.livro == l { textos[textos.count - 1].t += " " + texto(s, 1) } else { textos.append((l, texto(s, 1))) }
+        }
+        if textos.isEmpty { return }
+        var abertas: [(id: Int, sujeito: String, fado: String)] = []
+        memoria.faz("SELECT id, sujeito, objecto FROM perguntas WHERE resposta IS NULL AND relacao = 'melodia' ORDER BY peso * COALESCE(apoio, 0.5) DESC LIMIT 3") { abertas.append((Int(sqlite3_column_int64($0, 0)), texto($0, 1), texto($0, 2))) }
+        for q in abertas {
+            guard !q.fado.hasPrefix("«"), let i = daCancao[q.sujeito]?.first else { continue }
+            let titulo = palavras(semParenteses(M[i].titulo)), quem = palavras(M[i].artista), nome = "fado " + palavras(q.fado)
+            guard titulo.count >= 5, let t = textos.first(where: { let x = " " + palavras($0.t) + " "; return x.contains(" \(titulo) ") && x.contains(" \(quem) ") && x.contains(" \(nome) ") }) else { continue }
+            if fala.sim("Lê este texto: «\(t.t.prefix(3000))» Segundo ele, «\(semParenteses(M[i].titulo))», por \(porQuem(i)), canta-se na melodia do Fado \(q.fado)?") {
+                memoria.guardar(q.sujeito, "melodia", q.fado, "zp")
+                memoria.faz("UPDATE perguntas SET resposta = 'já sabida', respondida_em = ? WHERE id = ?", [iso.string(from: Date()), q.id])
+            }
+        }
+    }
     func proximaPergunta() -> [String: Any]? {
+        arrumarPerguntas()
         var p: [String: Any]?
         let haUmMes = iso.string(from: Date().addingTimeInterval(-30 * 86400))
         memoria.faz("SELECT id, texto, relacao FROM perguntas WHERE resposta IS NULL OR (resposta = 'não sei' AND respondida_em < ?) ORDER BY peso * COALESCE(apoio, 0.5) DESC LIMIT 1", [haUmMes]) {
@@ -456,6 +505,8 @@ func noPortuguesDoZP(_ t: String) -> String {
     // Os títulos e os artistas de que se fala: os mais compridos primeiro, e uma
     // palavra só conta se vier com maiúscula ou entre aspas.
     func palavrasEntreAspas(_ frase: String) -> Set<String> { Set(frase.matches(of: #/[«“"]([^»”"]+)[»”"]/#).map { palavras(String($0.1)) }) }
+    static let generos: Set<String> = ["fado", "fados", "fado de coimbra", "fado de lisboa", "fado do porto", "fado cancao", "fado tradicional", "fado castico", "fado vadio", "balada", "baladas", "cancao", "cancoes", "marcha", "marchas", "marcha popular",
+        "guitarrada", "guitarradas", "variacoes", "desgarrada", "jazz", "blues", "opera", "valsa", "tango", "bolero", "samba", "bossa nova", "musica", "melodia", "letra", "poema", "lisboa", "coimbra", "porto", "portugal"]
     func mencoes(_ frase: String) -> (musicas: [[Int]], artistas: [(String, [Int])]) {
         let crus = frase.split { !$0.isLetter && !$0.isNumber }.map(String.init), p = crus.map { palavras($0) }
         var usadas = Set<Int>(), ms: [[Int]] = [], as_: [(String, [Int])] = []
@@ -465,6 +516,10 @@ func noPortuguesDoZP(_ t: String) -> String {
                 if n == 1 && (!grande || (k == 0 && crus.count > 1)) { continue }
                 // «O Marceneiro» é o fadista; a canção com esse nome só entre aspas.
                 if n == 2, ["o", "a"].contains(p[k]), artistasDitos[p[k + 1]] != nil, !palavrasEntreAspas(frase).contains(t) { continue }
+                // «Fado» e «Fado de Coimbra» são títulos de alguém, e «Porto» um artista, mas ditos de passagem são géneros e terras
+                // (uma lição sobre baladas foi parar ao Lucas Junot, 2027-01-01). E o nome de um disco não é o da canção.
+                if Self.generos.contains(t), !palavrasEntreAspas(frase).contains(t) { usadas.formUnion(k..<(k + n)); continue }
+                if titulosDitos[t] != nil, k > 0, ["album", "disco"].contains(p[k - 1]) { usadas.formUnion(k..<(k + n)); continue }
                 if let a = artistasDitos[t] { as_.append((M[a[0]].artista, a)); usadas.formUnion(k..<(k + n)) }
                 else if let m = titulosDitos[t], grande || n >= 4 { ms.append(m); usadas.formUnion(k..<(k + n)) }
             }
@@ -550,12 +605,16 @@ func noPortuguesDoZP(_ t: String) -> String {
 
     // O que ele ensina guarda-se com as palavras dele; e, se disser que duas
     // canções têm a mesma música, a melodia fica ligada.
-    func aprender(_ frase: String, _ ms: [[Int]], _ as_: [(String, [Int])]) -> Bool {
+    func aprender(_ frase: String, _ ms: [[Int]], _ as_: [(String, [Int])], sobre: String? = nil) -> Bool {
         if frase.trimmingCharacters(in: .whitespaces).hasSuffix("?") || frase.count < 12 { return false }
         guard fala.sim("Um ouvinte disse isto à amiga com quem fala de música: «\(frase)». Está a afirmar, a explicar ou a corrigir alguma coisa sobre música ou sobre o gosto dele, que ela deva recordar? Um pedido, uma pergunta ou um cumprimento não contam.") else { return false }
         var sujeitos = ms.map { cancao($0[0]) } + as_.filter { a in !ms.contains { m in a.1.contains(m[0]) } }.map { simples($0.0) }
         let dita = " " + palavras(frase) + " "
         for n in Set(memoria.factos("relacao = 'melodia'").map(\.objecto)) where dita.contains(" fado " + palavras(n) + " ") { sujeitos.append("fado|" + simples(n)) }
+        if let sobre {   // responde à pergunta que tinha à vista; se a lição for mais larga do que a canção, fica também em geral
+            sujeitos.append(sobre)
+            if dita.range(of: " (tipicamente|geralmente|em geral|sempre|nunca|certos|certas|todos|todas|nota que) ", options: .regularExpression) != nil { sujeitos.append("geral") }
+        }
         for s in sujeitos.isEmpty ? ["geral"] : sujeitos { memoria.guardar(s, "nota", frase, "zp") }
         if ms.count == 2, dita.range(of: " (mesma|tem a|na) (musica|melodia) ", options: .regularExpression) != nil, dita.range(of: " (nao|nem|diferentes?) ", options: .regularExpression) == nil {
             let (a, b) = (ms[0][0], ms[1][0]), nome = melodiaDe(a) ?? melodiaDe(b) ?? "«\(semParenteses(M[dita.contains(" do " + palavras(semParenteses(M[b].titulo))) ? b : a].titulo))»"
@@ -625,6 +684,7 @@ func noPortuguesDoZP(_ t: String) -> String {
         if let f = guardarSentido(t, sobre) { return ["aprendeu": true, "fim": f] }
         guardarLeitura(t, sobre)
         if sobre.contains("«") { fio = sobre }
+        if let f = await oQueAprendi(t, sobre) { return ["aprendeu": true, "fim": f] }
         let pedido = "«\(t.prefix(6000))»\n\n[Este texto\(sobre.isEmpty ? "" : ", sobre \(sobre),") foi revisto pelo ZP e já o guardaste. Diz-lhe em uma ou duas frases, por palavras tuas, o que aprendeste com ele. Não o elogies nem lhe faças perguntas.]"
         let dito = noPortuguesDoZP(await fala.responder(antes + [pedido], Self.quemE) ?? "Já o guardei.")
         let maus = bordoes(dito, frase: t, notas: ""), fica = Self.frases(dito).filter { !maus.contains($0) }.joined(separator: " ")
@@ -632,7 +692,35 @@ func noPortuguesDoZP(_ t: String) -> String {
     }
     static func resumo(_ t: String) -> String { t.count > kComprido ? "(Mostrei-te um texto: «\(t.prefix(160))…»)" : t }
     static let queixas = "\\b((eu )?(já )?(to |te |t[oa]s? )(ensinei|disse|expliquei|mostrei|respondi)|(ensinei|disse|expliquei|mostrei)-(te|to|ta|tos|tas)|acabei de (to |te )?(dizer|ensinar)|já (to |te )(disse|ensinei)|não (me )?respondeste|não foi isso que|estás a confundir|enganaste-te|já te esqueceste)"
-    func dizer(_ frase: String, antes: [String], tocar: Int?) async -> [String: Any] {
+    // «Eu referia-me a X e não a Y»: a lição que ficou em Y, ou sem canção, passa para X.
+    // Não se pede ao modelo: ele dizia que percebera e não mudava nada (2027-01-01).
+    static let engano = "\\b(referia-me|estava a referir-me|estava a falar|falava|queria dizer|era sobre|dizia respeito|respondia)\\b"
+    static let corrigida = "Tens razão: falavas de "
+    func emendar(_ frase: String) -> String? {
+        guard frase.range(of: Self.engano, options: [.regularExpression, .caseInsensitive]) != nil else { return nil }
+        let corte = frase.range(of: "[,;]? (e )?não (era |é )?(a|à|ao|o|de|da|do|sobre)\\b", options: [.regularExpression, .caseInsensitive])
+        let certa = mencoes(corte.map { String(frase[..<$0.lowerBound]) } ?? frase), errada = corte.flatMap { mencoes(String(frase[$0.upperBound...])).musicas.first?.first }
+        guard let x = certa.musicas.first?.first else { return nil }
+        var ultima = ""
+        memoria.faz("SELECT texto FROM conversa WHERE quem = 'zp' ORDER BY id DESC LIMIT 1") { ultima = texto($0, 0) }
+        let nome = { (i: Int) in "«\(semParenteses(M[i].titulo))», por \(porQuem(i))" }
+        var ids: [Int] = []
+        memoria.faz("SELECT id, sujeito FROM factos WHERE vale = 1 AND relacao = 'nota' AND origem = 'zp' AND objecto = ?", [ultima]) { s in
+            let q = texto(s, 1)
+            if q != cancao(x), q == "geral" || errada == nil || q == cancao(errada!) { ids.append(Int(sqlite3_column_int64(s, 0))) }
+        }
+        for i in ids { memoria.faz("UPDATE factos SET vale = 0 WHERE id = ?", [i]) }
+        if !ids.isEmpty { memoria.guardar(cancao(x), "nota", ultima, "zp") }
+        fio = nome(x)
+        return Self.corrigida + nome(x) + (errada.map { ", e não de «\(semParenteses(M[$0].titulo))»" } ?? "") + "."
+            + (ids.isEmpty ? " Mas não encontro nada guardado no sítio errado: se faltar alguma coisa, diz-ma outra vez." : " Já mudei a nota para lá: «\(ultima.prefix(300))»")
+    }
+    func dizer(_ frase: String, antes: [String], tocar: Int?, pergunta: Int? = nil) async -> [String: Any] {
+        if let f = emendar(frase) {
+            fontes = []
+            for (q, t) in [("zp", frase), ("joana", f)] { memoria.faz("INSERT INTO conversa (quem, texto, quando) VALUES (?, ?, ?)", [q, t, iso.string(from: Date())]) }
+            return ["aprendeu": true, "fim": f]
+        }
         if let f = respostaDaFicha(frase) {
             fontes = []
             for (q, t) in [("zp", frase), ("joana", f)] { memoria.faz("INSERT INTO conversa (quem, texto, quando) VALUES (?, ?, ?)", [q, t, iso.string(from: Date())]) }
@@ -644,15 +732,28 @@ func noPortuguesDoZP(_ t: String) -> String {
         let porResponder = queixa ? antes[antes.count - 2] : ""
         var procura = queixa ? porResponder + " " + frase : frase
         let ditas = mencoes(procura)
-        if ditas.musicas.isEmpty && letrasDitas(procura).isEmpty {
+        // O que ele afirma sem dizer de quê, com uma pergunta dela à vista, é a resposta a essa pergunta.
+        var aResponder: String?
+        if let pergunta, !queixa, ditas.musicas.isEmpty, ditas.artistas.isEmpty, frase.count >= 12, !frase.trimmingCharacters(in: .whitespaces).hasSuffix("?"),
+           frase.range(of: "^(olá|bom dia|boa tarde|boa noite|obrigad|até )|\\b(toca|põe|mete|lista|quero ouvir)\\b", options: [.regularExpression, .caseInsensitive]) == nil {
+            memoria.faz("SELECT sujeito FROM perguntas WHERE id = ? AND relacao <> 'adjectivo'", [pergunta]) { let s = texto($0, 0); if self.daCancao[s] != nil { aResponder = s } }
+        }
+        if let s = aResponder { porFio(s); procura += " \(fio)" }
+        else if ditas.musicas.isEmpty && letrasDitas(procura).isEmpty {
             if !fio.isEmpty, procura.count >= 12, ditas.artistas.isEmpty || procura.range(of: "\\b(outr[ao]s?|ess[ae]s?|dess[ae]s?|versões|versão|mesm[ao]|dele|dela)\\b", options: [.regularExpression, .caseInsensitive]) != nil { procura += " \(fio)" }
         } else if let m = ditas.musicas.first?.first { fio = "«\(semParenteses(M[m].titulo))», por \(porQuem(m))" }
         var (factos, ms, as_) = reunir(procura, tocar)
-        let aprendeu = !queixa && aprender(frase, procura == frase ? ms : [], procura == frase ? as_ : [])
+        let aprendeu = !queixa && aprender(frase, procura == frase ? ms : [], procura == frase ? as_ : [], sobre: aResponder)
+        if aprendeu, let f = await oQueAprendi(frase, aResponder != nil ? fio : ms.first?.first.map { "«\(semParenteses(M[$0].titulo))», por \(porQuem($0))" } ?? "") {
+            fontes = []
+            for (q, t) in [("zp", frase), ("joana", f)] { memoria.faz("INSERT INTO conversa (quem, texto, quando) VALUES (?, ?, ?)", [q, t, iso.string(from: Date())]) }
+            return ["aprendeu": true, "fim": f]
+        }
         if aprendeu { factos = reunir(procura, tocar).factos }
         var saida: [String: Any] = ["aprendeu": aprendeu]
         var extra = aprendeu ? "\nO que ele acabou de dizer é verdade, e já o guardaste. Não o contradigas: mostra em poucas palavras que percebeste, e diz o que isso te sugere." + ((fala.impressao(frase) ?? 0) < -0.7 ? " Tu julgavas o contrário: aceita, mas diz-lho com franqueza, numa frase." : "") : ""
         if procura != frase, !queixa { extra += "\nEstavam a falar de \(fio): se a pergunta dele não disser de quê, é disso." }
+        if aResponder != nil { extra += "\nEle está a responder ao que lhe perguntaste sobre \(fio), e não ao que se disse antes." }
         if queixa { extra += "\nEle queixa-se, e com razão, de que não respondeste a isto: «\(porResponder.prefix(600))» Responde agora a essa pergunta, com o que está nas notas e no que leste. Reconhece a falha em poucas palavras, sem lhe dares lições; se a resposta não estiver aqui, diz que não a encontras." }
         let pede = frase.range(of: "\\b(toca|põe|mete|faz(-me)? uma lista|dá-me|quero ouvir|mostra-me|escolhe)\\b", options: [.regularExpression, .caseInsensitive]) != nil
         if pede {
@@ -674,6 +775,7 @@ func noPortuguesDoZP(_ t: String) -> String {
         if !lido.isEmpty { notas += "\n\nDo que leste, e que pode ou não responder:\n- " + lido.joined(separator: "\n- ") }
         if getenv("ZP_PROVA") != nil { aviso("SABE:\n- " + factos.map { String($0.prefix(260)) }.joined(separator: "\n- ")) }
         let contexto = notas + " " + antes.joined(separator: " ") + " " + frase
+        paraTreino = (Self.quemE, (antes + [frase + notas + "]"]).joined(separator: "\n\n"))
         guard var r = await fala.responder(antes + [frase + notas + "]"], Self.quemE) else { saida["fim"] = "Hoje não consigo pensar."; saida["falhou"] = true; return saida }
         if fala.encefalo != nil {
             let d = duvidosas(r, contexto)
@@ -710,6 +812,11 @@ func noPortuguesDoZP(_ t: String) -> String {
         return saida
     }
 
+    // O que ela respondeu a pensar na canção errada não volta a ser lido.
+    func esquecerEnganos(_ antes: inout [String]) {
+        for k in antes.indices where k >= 3 && antes[k].hasPrefix(Self.corrigida) { antes[k - 2] = "Percebi." }
+    }
+
     // Uma linha de JSON para cada lado. Entra {"fala", "aTocar"} ou {"responde",
     // "valor"}; sai {"pronta"}, {"fim", …} e {"pergunta": {"id", "texto"}}.
     func conversar() async -> Int32 {
@@ -724,6 +831,7 @@ func noPortuguesDoZP(_ t: String) -> String {
         // Se a conversa é de há pouco, continua de onde ia.
         var antes: [String] = []
         memoria.faz("SELECT texto FROM (SELECT id, texto FROM conversa WHERE quando > ? ORDER BY id DESC LIMIT 8) ORDER BY id", [iso.string(from: Date().addingTimeInterval(-3 * 3600))]) { antes.append(Self.semBordao(Self.resumo(texto($0, 0)))) }
+        esquecerEnganos(&antes)
         _ = fala.lingua   // abre-se já, enquanto ele escreve: são uns segundos
         while let l = readLine() {
             guard let d = (try? JSONSerialization.jsonObject(with: Data(l.utf8))) as? [String: Any] else { continue }
@@ -732,13 +840,17 @@ func noPortuguesDoZP(_ t: String) -> String {
                 manda(["registada": id]); if let p = proximaPergunta() { manda(["pergunta": p]) }
             } else if let t = (d["guardar"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !t.isEmpty {
                 if let id = d["id"] as? Int { memoria.faz("UPDATE por_rever SET visto = 1 WHERE id = ?", [id]) }
-                let r = await lerRevisto(t, d["sobre"] as? String ?? "", antes: antes)
+                paraTreino = nil
+                var r = await lerRevisto(t, d["sobre"] as? String ?? "", antes: antes)
+                guardarExemplo(t, &r)
                 manda(r); manda(porRever())
                 // Faz parte da conversa: sem isto, ele falava do texto e ela não sabia de qual.
                 if let f = r["fim"] as? String {
                     for (q, x) in [("zp", Self.resumo(t)), ("joana", f)] { memoria.faz("INSERT INTO conversa (quem, texto, quando) VALUES (?, ?, ?)", [q, x, iso.string(from: Date())]) }
                     antes += [Self.resumo(t), f]; if antes.count > 12 { antes.removeFirst(2) }
                 }
+            } else if let id = d["avalia"] as? Int {
+                avaliar(id, d["preferida"] as? String, &antes); manda(["avaliada": id])
             } else if let id = d["deitar"] as? Int {
                 memoria.faz("UPDATE por_rever SET visto = 1 WHERE id = ?", [id]); manda(porRever())
             } else if let t = d["adiar"] as? String {
@@ -746,13 +858,15 @@ func noPortuguesDoZP(_ t: String) -> String {
                 else { deixarPorRever(t, d["sobre"] as? String ?? "") }
                 manda(porRever())
             } else if let f = (d["fala"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !f.isEmpty {
-                let r = await dizer(f, antes: antes, tocar: (d["aTocar"] as? String).flatMap(daLinha))
+                paraTreino = nil
+                var r = await dizer(f, antes: antes, tocar: (d["aTocar"] as? String).flatMap(daLinha), pergunta: d["pergunta"] as? Int)
+                guardarExemplo(f, &r)
                 manda(r)
                 if r["aprendeu"] as? Bool == true {   // já ele tem a resposta
                     await digerirAdjectivos()
                     manda(porRever())
                 }
-                if r["falhou"] == nil { antes += [Self.resumo(f), r["fim"] as! String]; if antes.count > 12 { antes.removeFirst(2) } }
+                if r["falhou"] == nil { antes += [Self.resumo(f), r["fim"] as! String]; esquecerEnganos(&antes); if antes.count > 12 { antes.removeFirst(2) } }
             }
         }
         return 0
