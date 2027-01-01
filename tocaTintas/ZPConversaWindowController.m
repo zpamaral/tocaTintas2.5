@@ -1,0 +1,328 @@
+/*
+Copyright (c) 2026 Zé Pedro do Amaral <amaral@mac.com>
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+*/
+//
+//  ZPConversaWindowController.m
+//  tocaTintas
+//
+
+#import "ZPConversaWindowController.h"
+
+static NSString * const kZPVozNaConversa = @"ConversaEmVozAlta";
+static const NSTimeInterval kZPPaciencia = 10 * 60;   // sem conversa, o modelo sai da memória
+
+@interface ZPConversaWindowController () <NSWindowDelegate, NSTextFieldDelegate>
+@property (nonatomic, copy) NSString *pasta;
+@property (nonatomic, strong) NSTextView *texto;
+@property (nonatomic, strong) NSTextField *entrada;
+@property (nonatomic, strong) NSTextField *estado;
+@property (nonatomic, strong) NSTextField *pergunta;
+@property (nonatomic, strong) NSStackView *faixaDaPergunta;
+@property (nonatomic, strong) NSButton *botaoTocar;
+@property (nonatomic, strong) NSButton *emVozAlta;
+
+@property (nonatomic, strong, nullable) NSTask *task;
+@property (nonatomic, strong, nullable) NSFileHandle *paraEla;
+@property (nonatomic, strong) NSMutableData *porLer;       // o bocado de uma linha que ainda não acabou
+@property (nonatomic, strong, nullable) NSNumber *idDaPergunta;
+@property (nonatomic, strong, nullable) NSURL *lista;
+@property (nonatomic, strong, nullable) NSTimer *paciencia;
+@property (nonatomic) BOOL pronta, aPensar, falou;
+@end
+
+@implementation ZPConversaWindowController
+
+- (instancetype)initComPasta:(NSString *)pasta {
+    NSWindow *janela = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 560, 600)
+                                                   styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable
+                                                             | NSWindowStyleMaskMiniaturizable | NSWindowStyleMaskResizable
+                                                     backing:NSBackingStoreBuffered defer:YES];
+    if (!(self = [super initWithWindow:janela])) return nil;
+    _pasta = [pasta copy];
+    _porLer = [NSMutableData data];
+    janela.title = NSLocalizedString(@"talk_title", @"Joana");
+    janela.minSize = NSMakeSize(420, 360);
+    janela.delegate = self;
+    janela.releasedWhenClosed = NO;
+    [janela center];
+    janela.frameAutosaveName = @"ConversaComAJoana";
+    [self montarJanela];
+    return self;
+}
+
+- (void)showWindow:(id)sender {
+    [super showWindow:sender];
+    [self.window makeFirstResponder:self.entrada];
+    [self acordar];
+}
+
+#pragma mark - A janela
+
+- (NSButton *)resposta:(NSString *)titulo marca:(NSInteger)marca {
+    NSButton *b = [NSButton buttonWithTitle:titulo target:self action:@selector(responderAPergunta:)];
+    b.tag = marca;
+    return b;
+}
+
+- (void)montarJanela {
+    NSScrollView *rolo = [NSTextView scrollableTextView];
+    self.texto = rolo.documentView;
+    self.texto.editable = NO;
+    self.texto.textContainerInset = NSMakeSize(10, 12);
+    self.texto.drawsBackground = NO;
+    rolo.drawsBackground = NO;
+
+    self.pergunta = [NSTextField wrappingLabelWithString:@""];
+    NSStackView *botoes = [NSStackView stackViewWithViews:@[ [self resposta:NSLocalizedString(@"talk_yes", @"Sim") marca:1],
+                                                             [self resposta:NSLocalizedString(@"talk_no", @"Não") marca:2],
+                                                             [self resposta:NSLocalizedString(@"talk_dont_know", @"Não sei") marca:3] ]];
+    self.faixaDaPergunta = [NSStackView stackViewWithViews:@[ self.pergunta, botoes ]];
+    self.faixaDaPergunta.orientation = NSUserInterfaceLayoutOrientationVertical;
+    self.faixaDaPergunta.alignment = NSLayoutAttributeLeading;
+    self.faixaDaPergunta.hidden = YES;
+
+    self.botaoTocar = [NSButton buttonWithTitle:NSLocalizedString(@"talk_play", @"Tocar esta lista") target:self action:@selector(tocarALista:)];
+    self.botaoTocar.hidden = YES;
+
+    self.entrada = [[NSTextField alloc] init];
+    self.entrada.placeholderString = NSLocalizedString(@"talk_placeholder", @"Fala com a Joana");
+    self.entrada.target = self;
+    self.entrada.action = @selector(enviar:);
+    self.entrada.delegate = self;
+    self.entrada.cell.sendsActionOnEndEditing = NO;
+
+    self.estado = [NSTextField labelWithString:@""];
+    self.estado.textColor = NSColor.secondaryLabelColor;
+    self.estado.font = [NSFont systemFontOfSize:NSFont.smallSystemFontSize];
+    self.estado.lineBreakMode = NSLineBreakByTruncatingTail;
+    [self.estado setContentCompressionResistancePriority:NSLayoutPriorityDefaultLow forOrientation:NSLayoutConstraintOrientationHorizontal];
+    [[NSUserDefaults standardUserDefaults] registerDefaults:@{ kZPVozNaConversa: @YES }];
+    self.emVozAlta = [NSButton checkboxWithTitle:NSLocalizedString(@"talk_aloud", @"Em voz alta") target:self action:@selector(mudarAVoz:)];
+    self.emVozAlta.state = [[NSUserDefaults standardUserDefaults] boolForKey:kZPVozNaConversa] ? NSControlStateValueOn : NSControlStateValueOff;
+    NSStackView *fundo = [NSStackView stackViewWithViews:@[ self.estado, self.emVozAlta ]];
+    fundo.distribution = NSStackViewDistributionEqualSpacing;
+
+    NSStackView *tudo = [NSStackView stackViewWithViews:@[ rolo, self.botaoTocar, self.faixaDaPergunta, self.entrada, fundo ]];
+    tudo.orientation = NSUserInterfaceLayoutOrientationVertical;
+    tudo.alignment = NSLayoutAttributeLeading;
+    tudo.spacing = 10;
+    tudo.edgeInsets = NSEdgeInsetsMake(0, 16, 12, 16);
+    tudo.translatesAutoresizingMaskIntoConstraints = NO;
+    NSView *v = self.window.contentView;
+    [v addSubview:tudo];
+    [rolo setContentHuggingPriority:1 forOrientation:NSLayoutConstraintOrientationVertical];
+    [NSLayoutConstraint activateConstraints:@[
+        [tudo.topAnchor constraintEqualToAnchor:v.topAnchor], [tudo.bottomAnchor constraintEqualToAnchor:v.bottomAnchor],
+        [tudo.leadingAnchor constraintEqualToAnchor:v.leadingAnchor], [tudo.trailingAnchor constraintEqualToAnchor:v.trailingAnchor],
+        [rolo.widthAnchor constraintEqualToAnchor:tudo.widthAnchor constant:-32],
+        [self.entrada.widthAnchor constraintEqualToAnchor:tudo.widthAnchor constant:-32],
+        [self.faixaDaPergunta.widthAnchor constraintLessThanOrEqualToAnchor:tudo.widthAnchor constant:-32],
+        [fundo.widthAnchor constraintEqualToAnchor:tudo.widthAnchor constant:-32],
+        [rolo.heightAnchor constraintGreaterThanOrEqualToConstant:140],
+    ]];
+}
+
+- (void)escrever:(NSString *)fala de:(nullable NSString *)quem {
+    NSMutableParagraphStyle *p = [[NSMutableParagraphStyle alloc] init];
+    p.paragraphSpacing = 10;
+    p.lineSpacing = 2;
+    const CGFloat corpo = NSFont.systemFontSize + 1;
+    NSMutableAttributedString *s = [[NSMutableAttributedString alloc] init];
+    if (quem) {
+        [s appendAttributedString:[[NSAttributedString alloc] initWithString:[quem stringByAppendingString:@"  "]
+            attributes:@{ NSFontAttributeName: [NSFont boldSystemFontOfSize:corpo], NSForegroundColorAttributeName: NSColor.labelColor, NSParagraphStyleAttributeName: p }]];
+    }
+    [s appendAttributedString:[[NSAttributedString alloc] initWithString:[fala stringByAppendingString:@"\n"]
+        attributes:@{ NSFontAttributeName: [NSFont systemFontOfSize:quem ? corpo : NSFont.smallSystemFontSize],
+                      NSForegroundColorAttributeName: quem ? NSColor.labelColor : NSColor.secondaryLabelColor, NSParagraphStyleAttributeName: p }]];
+    [self.texto.textStorage appendAttributedString:s];
+    [self.texto scrollRangeToVisible:NSMakeRange(self.texto.string.length, 0)];
+}
+
+- (void)actualizarEstado {
+    self.estado.stringValue = self.aGravar && self.aGravar() ? NSLocalizedString(@"talk_recording", @"Estou calada: está a gravar-se")
+                            : self.task && !self.pronta ? NSLocalizedString(@"talk_waking", @"A acordar…")
+                            : self.aPensar ? NSLocalizedString(@"genius_thinking", @"A pensar…") : @"";
+}
+
+- (void)mudarAVoz:(id)sender {
+    const BOOL sim = self.emVozAlta.state == NSControlStateValueOn;
+    [[NSUserDefaults standardUserDefaults] setBool:sim forKey:kZPVozNaConversa];
+    if (!sim && self.dizer) self.dizer(@"");
+}
+
+- (void)windowWillClose:(NSNotification *)n {
+    if (self.dizer) self.dizer(@"");
+    [self adormecer];
+}
+
+#pragma mark - O processo
+
+- (void)acordar {
+    if (self.task) return;
+    if (self.aGravar && self.aGravar()) { [self actualizarEstado]; return; }
+    NSURL *genio = [[NSBundle mainBundle] URLForResource:@"genio" withExtension:nil];
+    if (!genio) { NSBeep(); return; }
+    NSTask *task = [[NSTask alloc] init];
+    NSPipe *entra = [NSPipe pipe], *sai = [NSPipe pipe];
+    task.executableURL = genio;
+    task.arguments = @[ @"conversar", self.pasta ];
+    task.standardInput = entra;
+    task.standardOutput = sai;
+    task.standardError = [NSFileHandle fileHandleWithNullDevice];
+    task.qualityOfService = NSQualityOfServiceUserInitiated;
+    self.porLer = [NSMutableData data];
+    __weak typeof(self) fraco = self;
+    __weak NSTask *esta = task;
+    sai.fileHandleForReading.readabilityHandler = ^(NSFileHandle *h) {
+        NSData *d = h.availableData;
+        if (!d.length) { h.readabilityHandler = nil; return; }
+        dispatch_async(dispatch_get_main_queue(), ^{ if (esta && fraco.task == esta) [fraco chegou:d]; });
+    };
+    task.terminationHandler = ^(NSTask *acabou) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            __strong typeof(fraco) forte = fraco;
+            if (!forte || forte.task != acabou) return;   // fomos nós que o mandámos embora
+            NSLog(@"[Conversa] O génio saiu sozinho (%d)", acabou.terminationStatus);
+            const BOOL semResposta = forte.aPensar || !forte.pronta;
+            [forte esquecerOProcesso];
+            if (semResposta) [forte escrever:NSLocalizedString(@"talk_failed", @"A Joana não conseguiu responder. Tenta outra vez.") de:nil];
+        });
+    };
+    NSError *erro = nil;
+    if (![task launchAndReturnError:&erro]) { NSLog(@"[Conversa] %@", erro.localizedDescription); NSBeep(); return; }
+    self.task = task;
+    self.paraEla = entra.fileHandleForWriting;
+    [self terPaciencia];
+    [self actualizarEstado];
+}
+
+- (void)esquecerOProcesso {
+    self.task = nil;
+    self.paraEla = nil;
+    self.pronta = self.aPensar = NO;
+    [self.paciencia invalidate];
+    self.paciencia = nil;
+    self.faixaDaPergunta.hidden = YES;
+    self.idDaPergunta = nil;
+    [self actualizarEstado];
+}
+
+- (void)adormecer {
+    NSTask *task = self.task;
+    [self esquecerOProcesso];
+    if (task.running) [task terminate];
+}
+
+- (void)calar {
+    if (!self.task) return;
+    const BOOL aMeio = self.aPensar;
+    [self adormecer];
+    if (aMeio) [self escrever:NSLocalizedString(@"talk_recording", @"Estou calada: está a gravar-se") de:nil];
+}
+
+- (void)terPaciencia {
+    [self.paciencia invalidate];
+    __weak typeof(self) fraco = self;
+    self.paciencia = [NSTimer scheduledTimerWithTimeInterval:kZPPaciencia repeats:NO block:^(NSTimer *t) { [fraco adormecer]; }];
+}
+
+- (void)mandar:(NSDictionary *)d {
+    NSMutableData *l = [[NSJSONSerialization dataWithJSONObject:d options:NSJSONWritingWithoutEscapingSlashes error:NULL] mutableCopy];
+    [l appendBytes:"\n" length:1];
+    NSError *erro = nil;
+    if (![self.paraEla writeData:l error:&erro]) NSLog(@"[Conversa] %@", erro.localizedDescription);
+    [self terPaciencia];
+}
+
+- (void)chegou:(NSData *)d {
+    [self.porLer appendData:d];
+    while (self.porLer.length) {
+        const NSRange fim = [self.porLer rangeOfData:[NSData dataWithBytes:"\n" length:1] options:0 range:NSMakeRange(0, self.porLer.length)];
+        if (fim.location == NSNotFound) return;
+        NSData *linha = [self.porLer subdataWithRange:NSMakeRange(0, fim.location)];
+        [self.porLer replaceBytesInRange:NSMakeRange(0, fim.location + 1) withBytes:NULL length:0];
+        NSDictionary *r = [NSJSONSerialization JSONObjectWithData:linha options:0 error:NULL];   // o resto são mensagens do génio
+        if ([r isKindOfClass:[NSDictionary class]]) [self perceber:r];
+    }
+}
+
+- (void)perceber:(NSDictionary *)r {
+    if (r[@"erro"]) { [self escrever:NSLocalizedString(@"genius_no_model", @"A Apple Intelligence não está disponível neste Mac.") de:nil]; [self adormecer]; return; }
+    if (r[@"pronta"]) {
+        self.pronta = YES;
+        if (![r[@"encefalo"] boolValue] && !self.falou) [self escrever:NSLocalizedString(@"talk_small", @"Sem o modelo grande, a Joana está menos conversadora.") de:nil];
+    }
+    NSDictionary *p = r[@"pergunta"];
+    if (p) {
+        self.idDaPergunta = p[@"id"];
+        self.pergunta.stringValue = p[@"texto"] ?: @"";
+        self.faixaDaPergunta.hidden = NO;
+    }
+    NSString *fim = r[@"fim"];
+    if (fim) {
+        self.aPensar = NO;
+        [self escrever:fim de:NSLocalizedString(@"talk_title", @"Joana")];
+        if (r[@"lista"]) {
+            [self escrever:[r[@"faixas"] componentsJoinedByString:@"\n"] de:nil];
+            self.lista = [NSURL fileURLWithPath:r[@"lista"]];
+            self.botaoTocar.hidden = NO;
+        }
+        if (self.emVozAlta.state == NSControlStateValueOn && self.dizer && self.window.visible) self.dizer(fim);
+        [self terPaciencia];
+    }
+    [self actualizarEstado];
+}
+
+#pragma mark - O que se lhe diz
+
+- (void)enviar:(id)sender {
+    NSString *fala = [self.entrada.stringValue stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+    if (!fala.length || self.aPensar) return;   // uma de cada vez; o que se escreveu fica lá
+    if (self.aGravar && self.aGravar()) { NSBeep(); [self actualizarEstado]; return; }
+    [self acordar];
+    if (!self.task) return;
+    self.entrada.stringValue = @"";
+    if (self.dizer) self.dizer(@"");
+    [self escrever:fala de:NSLocalizedString(@"talk_you", @"Tu")];
+    self.aPensar = self.falou = YES;
+    self.botaoTocar.hidden = YES;   // a lista que se vê é sempre a da última resposta
+    NSMutableDictionary *d = [@{ @"fala": fala } mutableCopy];
+    NSString *toca = self.aTocar ? self.aTocar() : nil;
+    if (toca) d[@"aTocar"] = toca;
+    [self mandar:d];
+    [self actualizarEstado];
+}
+
+- (void)responderAPergunta:(NSButton *)b {
+    if (!self.idDaPergunta || !self.task) return;
+    NSDictionary *d = @{ @"responde": self.idDaPergunta, @"valor": b.tag == 1 ? @"sim" : b.tag == 2 ? @"não" : @"não sei" };
+    [self escrever:[NSString stringWithFormat:@"%@ %@.", self.pergunta.stringValue, b.title] de:nil];
+    self.idDaPergunta = nil;
+    self.faixaDaPergunta.hidden = YES;
+    [self mandar:d];
+}
+
+- (void)tocarALista:(id)sender {
+    if (self.lista && self.tocarLista && !(self.aGravar && self.aGravar())) self.tocarLista(self.lista); else NSBeep();
+}
+
+@end

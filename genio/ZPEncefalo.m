@@ -1,0 +1,201 @@
+//
+//  ZPEncefalo.m
+//
+
+#import "ZPEncefalo.h"
+#import <math.h>
+#import "llama/llama.h"
+
+typedef NS_ENUM(NSInteger, ZPMolde) { ZPMoldeChatML, ZPMoldeGemma, ZPMoldeMistral };
+
+static void ZPSoErros(enum ggml_log_level nivel, const char *texto, void *ctx) {
+    if (nivel == GGML_LOG_LEVEL_ERROR) fputs(texto, stderr);
+}
+
+@implementation ZPEncefalo {
+    struct llama_model *_modelo;
+    struct llama_context *_ctx;
+    const struct llama_vocab *_voc;
+    struct llama_batch_ext *_lote;
+    NSMutableData *_tem[2];       // as peças que já estão em cada sequência: 0 a conversa, 1 as impressões
+    ZPMolde _molde;
+    NSSet<NSNumber *> *_sim, *_nao;   // as primeiras peças de «Sim» e de «Não»
+}
+
+- (nullable instancetype)initWithModelo:(NSString *)caminho contexto:(uint32_t)contexto {
+    if (!(self = [super init])) return nil;
+    static dispatch_once_t uma;
+    dispatch_once(&uma, ^{ llama_log_set(ZPSoErros, NULL); llama_backend_init(); });
+
+    struct llama_model_params mp = llama_model_default_params();
+    mp.n_gpu_layers = 999;
+    if (!(_modelo = llama_model_load_from_file(caminho.fileSystemRepresentation, mp))) return nil;
+    _voc = llama_model_get_vocab(_modelo);
+
+    struct llama_context_params cp = llama_context_default_params();
+    cp.n_ctx = contexto; cp.n_batch = 512; cp.n_ubatch = 512; cp.n_threads = 4; cp.n_threads_batch = 4;
+    cp.n_seq_max = 2; cp.kv_unified = true;   // perguntar-lhe uma impressão não lhe faz esquecer a conversa
+    if (!(_ctx = llama_init_from_model(_modelo, cp))) return nil;
+    _lote = llama_batch_ext_init(_ctx);
+    _tem[0] = [NSMutableData data]; _tem[1] = [NSMutableData data];
+
+    const char *m = llama_model_chat_template(_modelo, NULL);
+    _molde = m && strstr(m, "<|turn>") ? ZPMoldeGemma : m && strstr(m, "[INST]") ? ZPMoldeMistral : ZPMoldeChatML;
+
+    NSMutableSet *sim = [self primeirasDe:@[ @"Sim", @"sim", @" Sim", @"SIM" ]];
+    NSMutableSet *nao = [self primeirasDe:@[ @"Não", @"não", @" Não", @"NÃO", @"Nao" ]];
+    NSSet *antes = [sim copy];
+    [sim minusSet:nao];      // uma peça que sirva para os dois não diz nada
+    [nao minusSet:antes];
+    _sim = sim; _nao = nao;
+    return self;
+}
+
+- (void)dealloc {
+    if (_lote) llama_batch_ext_free(_lote);
+    if (_ctx) llama_free(_ctx);
+    if (_modelo) llama_model_free(_modelo);
+}
+
+#pragma mark Peças
+
+- (NSMutableData *)pecasDe:(NSString *)texto inicio:(BOOL)inicio {
+    const char *t = texto.UTF8String;
+    const int32_t tamanho = (int32_t)strlen(t), n = -llama_tokenize(_voc, t, tamanho, NULL, 0, inicio, true);
+    NSMutableData *d = [NSMutableData dataWithLength:MAX(n, 0) * sizeof(llama_token)];
+    if (n > 0) llama_tokenize(_voc, t, tamanho, d.mutableBytes, n, inicio, true);
+    return d;
+}
+
+- (NSMutableSet<NSNumber *> *)primeirasDe:(NSArray<NSString *> *)formas {
+    NSMutableSet *s = [NSMutableSet set];
+    for (NSString *f in formas) {
+        NSData *d = [self pecasDe:f inicio:NO];
+        if (d.length) [s addObject:@(((const llama_token *)d.bytes)[0])];
+    }
+    return s;
+}
+
+// Os moldes de cada modelo, à mão: a biblioteca não lê os que vêm no ficheiro, em Jinja.
+- (NSString *)moldar:(NSArray<NSString *> *)falas sistema:(NSString *)sistema {
+    NSMutableString *s = [NSMutableString string];
+    switch (_molde) {
+        case ZPMoldeChatML: {
+            [s appendFormat:@"<|im_start|>system\n%@<|im_end|>\n", sistema];
+            [falas enumerateObjectsUsingBlock:^(NSString *f, NSUInteger i, BOOL *_) {
+                [s appendFormat:@"<|im_start|>%@\n%@<|im_end|>\n", i % 2 ? @"assistant" : @"user", f];
+            }];
+            [s appendString:@"<|im_start|>assistant\n"];
+            break;
+        }
+        case ZPMoldeGemma: {   // sem pensar em voz alta: o canal do pensamento vai já fechado
+            [s appendFormat:@"<|turn>system\n%@<turn|>\n", sistema];
+            [falas enumerateObjectsUsingBlock:^(NSString *f, NSUInteger i, BOOL *_) {
+                [s appendFormat:@"<|turn>%@\n%@<turn|>\n", i % 2 ? @"model" : @"user", f];
+            }];
+            [s appendString:@"<|turn>model\n<|channel>thought\n<channel|>"];
+            break;
+        }
+        case ZPMoldeMistral: {
+            [s appendFormat:@"[SYSTEM_PROMPT]%@[/SYSTEM_PROMPT]", sistema];
+            [falas enumerateObjectsUsingBlock:^(NSString *f, NSUInteger i, BOOL *_) {
+                [s appendFormat:i % 2 ? @"%@</s>" : @"[INST]%@[/INST]", f];
+            }];
+            break;
+        }
+    }
+    return s;
+}
+
+#pragma mark Ler
+
+- (BOOL)entrar:(NSData *)pecas desde:(NSUInteger)de em:(llama_seq_id)seq {
+    const llama_token *t = pecas.bytes;
+    const NSUInteger total = pecas.length / sizeof *t, cabe = llama_n_batch(_ctx);
+    for (NSUInteger i = de; i < total; i += cabe) {
+        const NSUInteger n = MIN(cabe, total - i);
+        llama_batch_ext_clear(_lote);
+        for (NSUInteger k = 0; k < n; ++k) {
+            const int32_t x = llama_batch_ext_add_token(_lote, seq, t[i + k]);
+            if (x < 0) return NO;
+            const llama_pos p = (llama_pos)(i + k);
+            llama_batch_ext_set_pos(_lote, x, &p);
+        }
+        llama_batch_ext_set_output_logits(_lote, (int32_t)n - 1, true);
+        if (llama_process(_ctx, LLAMA_PROCESS_TYPE_DECODE, _lote) != 0) {
+            llama_memory_clear(llama_get_memory(_ctx), true);
+            _tem[0].length = _tem[1].length = 0;
+            return NO;
+        }
+    }
+    return YES;
+}
+
+// Lê o pedido, aproveitando o princípio que já lá estiver (as instruções).
+- (BOOL)ler:(NSMutableData *)pecas em:(llama_seq_id)seq {
+    const llama_token *novo = pecas.bytes, *velho = _tem[seq].bytes;
+    const NSUInteger n = pecas.length / sizeof *novo, m = _tem[seq].length / sizeof *velho;
+    const NSUInteger outra = _tem[1 - seq].length / sizeof *novo, cabe = llama_n_ctx(_ctx);
+    if (!n || n + 8 > cabe) return NO;
+    NSUInteger igual = 0;
+    while (igual < m && igual + 1 < n && velho[igual] == novo[igual]) ++igual;
+    llama_memory_t memoria = llama_get_memory(_ctx);
+    if (n + outra + 512 > cabe) { llama_memory_seq_rm(memoria, 1 - seq, -1, -1); _tem[1 - seq].length = 0; }
+    if (!igual || !llama_memory_seq_rm(memoria, seq, (llama_pos)igual, -1)) { llama_memory_seq_rm(memoria, seq, -1, -1); igual = 0; }
+    if (![self entrar:pecas desde:igual em:seq]) return NO;
+    _tem[seq] = pecas;
+    return YES;
+}
+
+#pragma mark Impressões e fala
+
+- (double)impressaoDe:(NSString *)pergunta sistema:(NSString *)sistema {
+    if (!_sim.count || !_nao.count) return NAN;
+    if (![self ler:[self pecasDe:[self moldar:@[ pergunta ] sistema:sistema] inicio:YES] em:1]) return NAN;
+    const float *l = llama_get_logits_ith(_ctx, -1);
+    if (!l) return NAN;
+    double maior = -DBL_MAX, s = 0, n = 0;
+    for (NSNumber *x in _sim) maior = MAX(maior, l[x.intValue]);
+    for (NSNumber *x in _nao) maior = MAX(maior, l[x.intValue]);
+    for (NSNumber *x in _sim) s += exp(l[x.intValue] - maior);
+    for (NSNumber *x in _nao) n += exp(l[x.intValue] - maior);
+    return (s - n) / (s + n);
+}
+
+- (nullable NSString *)responderA:(NSArray<NSString *> *)falas sistema:(NSString *)sistema temperatura:(float)temperatura
+                          semente:(uint32_t)semente maximo:(int)maximo bocado:(nullable BOOL (^)(NSString *))bocado {
+    const llama_seq_id seq = self.aParte ? 1 : 0;
+    if (![self ler:[self pecasDe:[self moldar:falas sistema:sistema] inicio:YES] em:seq]) return nil;
+    struct llama_sampler *escolha = llama_sampler_chain_init(llama_sampler_chain_default_params());
+    if (temperatura > 0) {
+        llama_sampler_chain_add(escolha, llama_sampler_init_min_p(0.08f, 1));
+        llama_sampler_chain_add(escolha, llama_sampler_init_temp(temperatura));
+        llama_sampler_chain_add(escolha, llama_sampler_init_dist(semente));
+    } else {
+        llama_sampler_chain_add(escolha, llama_sampler_init_greedy());
+    }
+    NSMutableString *resposta = [NSMutableString string];
+    NSMutableData *meio = [NSMutableData data];   // um carácter UTF-8 que ainda não acabou
+    for (int i = 0; i < maximo && (_tem[0].length + _tem[1].length) / sizeof(llama_token) + 1 < llama_n_ctx(_ctx); ++i) {
+        const llama_token t = llama_sampler_sample(escolha, _ctx, -1);
+        if (llama_vocab_is_eog(_voc, t)) break;
+        char b[256];
+        const int32_t n = llama_token_to_piece(_voc, t, b, sizeof b, 0, false);
+        if (n > 0) {
+            [meio appendBytes:b length:(NSUInteger)n];
+            NSString *pronto = [[NSString alloc] initWithData:meio encoding:NSUTF8StringEncoding];
+            if (pronto.length) {
+                meio.length = 0;
+                [resposta appendString:pronto];
+                if (bocado && !bocado(pronto)) break;
+            }
+        }
+        const NSUInteger antes = _tem[seq].length / sizeof t;
+        [_tem[seq] appendBytes:&t length:sizeof t];
+        if (![self entrar:_tem[seq] desde:antes em:seq]) break;
+    }
+    llama_sampler_free(escolha);
+    return resposta;
+}
+
+@end

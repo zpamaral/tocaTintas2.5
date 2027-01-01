@@ -23,6 +23,9 @@
 //  Uso:
 //    vectorizar actualizar BASE
 //    vectorizar refinar BASE [--minutos N] [--limpar]
+//    vectorizar imprimir BASE [--minutos N] [--par N]
+//        As impressões acústicas (Chromaprint) que faltam; o «refinar» também as
+//        faz, com o tempo que lhe sobrar.
 //    vectorizar reassinar MAPA [--minutos N]
 //    vectorizar associar BASE MAPA --artista A [--titulo T] [--semente S] [-n 24]
 //    vectorizar descobertas MAPA [BASE [--semente S]] [-n 50]
@@ -36,9 +39,11 @@
 //        Sai com 3 se a semente não servir e com 4 se a base não tiver assinaturas.
 //    vectorizar ordenar BASE LISTA [--ondas 5] [--mapa MAPA]
 //        O aleatório de uma lista: as linhas de LISTA (caminhos ou
-//        «musica:PID», a semente na primeira) pela ordem da estação, todas e
-//        uma vez cada, sem repetir um artista das últimas três se houver
-//        alternativa. Sai com 3 se a semente não tiver assinatura.
+//        «musica:PID», a semente na primeira) à maneira de um locutor, todas e
+//        uma vez cada, com versões, gravações iguais e artistas afastados.
+//        Sai com 3 se a semente não tiver assinatura.
+//    vectorizar medir BASE [--minutos N] [--par N]
+//        As medidas de cada música (tempo, tom, dinâmica…): ver «Medir».
 //    vectorizar mapear BASE MAPA
 //    vectorizar falhou MAPA PID
 //    vectorizar importar BASE lista.tsv saída
@@ -57,7 +62,7 @@
 //  Contents/Resources; --modelo manda em ambos.
 //
 //  Compilar à mão:
-//    clang -fobjc-arc -O2 -o vectorizar vectorizar.m -framework Foundation \
+//    clang -fobjc-arc -O2 -I/usr/local/include -o vectorizar vectorizar.m ../tocaTintas.xcodeproj/Frameworks/libchromaprint.a -lc++ -framework Foundation \
 //        -framework CoreML -framework AudioToolbox -framework Accelerate -lsqlite3
 //
 
@@ -68,6 +73,7 @@
 #import <mach/mach_time.h>
 #import "../tocaTintas/ZPChaveDoAlbum.h"   // as regras dos nomes de álbum, as mesmas do tocaTintas e do fonoteca.py
 #include <sqlite3.h>
+#include <chromaprint.h>   // libchromaprint.a, em tocaTintas.xcodeproj/Frameworks
 #include <sys/resource.h>
 #include <sys/stat.h>
 #include "mel_slaney.h"
@@ -475,6 +481,31 @@ static sqlite3 *ZPAbrirBase(NSString *caminho) {
         "    vector       BLOB NOT NULL,"              // 512 float16, norma 1
         "    calculada_em TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ','now')),"
         "    PRIMARY KEY (musica, modelo)"
+        ");"
+        "CREATE TABLE IF NOT EXISTS impressoes ("
+        "    musica       TEXT PRIMARY KEY REFERENCES musicas(id) ON DELETE CASCADE,"
+        "    md5_audio    TEXT NOT NULL,"              // o áudio de que se calculou (ficheiros.md5_audio)
+        "    impressao    BLOB NOT NULL,"              // comprimida pelo chromaprint_encode_fingerprint, sem base64
+        "    calculada_em TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ','now'))"
+        ");"
+        "CREATE TABLE IF NOT EXISTS medidas ("         // ver «Medir»
+        "    musica       TEXT PRIMARY KEY REFERENCES musicas(id) ON DELETE CASCADE,"
+        "    md5_audio    TEXT NOT NULL,"
+        "    versao       INTEGER NOT NULL,"           // kVersaoDasMedidas
+        "    tempo        REAL,"                       // pulsações por minuto (pode ser o dobro ou metade)
+        "    pulso        REAL,"                       // 0–1: quão marcado é o pulso
+        "    rubato       REAL,"                       // %: quanto o pulso anda à volta do tempo da faixa
+        "    ataques      REAL,"                       // notas e batidas por segundo
+        "    tom          INTEGER,"                    // 0 = dó … 11 = si
+        "    menor        INTEGER,"                    // 1 = modo menor
+        "    clareza      REAL,"                       // quão seguro é o tom (diferença para o segundo melhor)
+        "    dinamica     REAL,"                       // dB entre o forte e o piano
+        "    brilho       REAL,"                       // Hz: o centro do espectro
+        "    grave        REAL,"                       // 0–1: a parte da energia abaixo de 200 Hz
+        "    aspereza     REAL,"                       // 0–1: ruído contra notas
+        "    croma        BLOB,"                       // 12 float32: o peso de cada nota
+        "    cromas       BLOB,"                       // 12 bytes por segundo: as notas ao longo da música
+        "    calculada_em TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ','now'))"
         ");";
     if (sqlite3_exec(db, esquema, NULL, NULL, &erro) != SQLITE_OK) {
         fprintf(stderr, "Não consegui preparar a tabela das assinaturas: %s\n", erro ?: "?");
@@ -650,6 +681,463 @@ static int ZPModoRefinar(NSString *base, double minutos) {
     }
     printf("refinadas: %lu de %lu em %.0f s (ler %.0f s, mel %.0f s, modelo %.0f s); %lu falhas\n", (unsigned long)novas,
            (unsigned long)porFazer.count, ZPAgora() - t0, tempos.ler, tempos.mel, tempos.modelo, (unsigned long)falhas);
+    sqlite3_close(db);
+    return 0;
+}
+
+#pragma mark Imprimir
+
+// A impressão acústica de cada música (pedido do ZP a 2026-12-31): a do
+// Chromaprint, que reconhece a mesma gravação noutro álbum, noutra masterização
+// ou noutro formato. Não diz se duas músicas são parecidas (isso é o CLAP), nem
+// reconhece outra versão da mesma canção. Vai sobre os primeiros 120 s, como o
+// fpcalc e o AcoustID: 3 KB por música em vez de 6 ou mais.
+static const double kSegundosDaImpressao = 120.0;
+static NSUInteger gPar = 1;   // --par: quantas ao mesmo tempo no imprimir (1 = trabalho de fundo)
+
+// O AudioToolbox lê aos bocadinhos de 22 KB, que num disco externo e com várias
+// músicas ao mesmo tempo dão 35 MB/s em vez de 130. Lê-se antes o ficheiro de
+// uma ponta à outra, um de cada vez, para o macOS o ter em memória.
+static void ZPAquecer(NSString *caminho, off_t ate) {
+    static dispatch_queue_t umDeCadaVez;
+    static dispatch_once_t uma;
+    dispatch_once(&uma, ^{ umDeCadaVez = dispatch_queue_create("aquecer", DISPATCH_QUEUE_SERIAL); });
+    dispatch_sync(umDeCadaVez, ^{
+        const int f = open(caminho.fileSystemRepresentation, O_RDONLY);
+        if (f < 0) return;
+        const size_t bloco = 4 << 20;
+        void *x = malloc(bloco);
+        ssize_t n = 0;
+        for (off_t lidos = 0; x && lidos < ate && (n = read(f, x, bloco)) > 0; lidos += n) {}
+        free(x);
+        close(f);
+    });
+}
+
+static NSData *ZPImpressaoDaFaixa(NSString *caminho) {
+    ExtAudioFileRef f = NULL;
+    if (ExtAudioFileOpenURL((__bridge CFURLRef)[NSURL fileURLWithPath:caminho], &f) != noErr) return nil;
+    AudioStreamBasicDescription fmt = {0};
+    UInt32 t = sizeof(fmt);
+    ExtAudioFileGetProperty(f, kExtAudioFileProperty_FileDataFormat, &t, &fmt);
+    const UInt32 canais = MAX(fmt.mChannelsPerFrame, 1u);
+    AudioStreamBasicDescription cliente = {
+        .mSampleRate = fmt.mSampleRate, .mFormatID = kAudioFormatLinearPCM,
+        .mFormatFlags = kAudioFormatFlagIsSignedInteger | kAudioFormatFlagsNativeEndian | kAudioFormatFlagIsPacked,
+        .mBytesPerPacket = 2 * canais, .mFramesPerPacket = 1, .mBytesPerFrame = 2 * canais,
+        .mChannelsPerFrame = canais, .mBitsPerChannel = 16,
+    };
+    enum { kBloco = 32768 };
+    int16_t *x = malloc(sizeof(int16_t) * kBloco * canais);
+    ChromaprintContext *c = chromaprint_new(CHROMAPRINT_ALGORITHM_DEFAULT);
+    BOOL ok = x && c && fmt.mSampleRate > 0
+        && ExtAudioFileSetProperty(f, kExtAudioFileProperty_ClientDataFormat, sizeof(cliente), &cliente) == noErr
+        && chromaprint_start(c, (int)fmt.mSampleRate, (int)canais);
+    SInt64 faltam = (SInt64)(kSegundosDaImpressao * fmt.mSampleRate);
+    while (ok && faltam > 0) {
+        UInt32 n = (UInt32)MIN((SInt64)kBloco, faltam);
+        AudioBufferList l = { .mNumberBuffers = 1, .mBuffers = {{ canais, n * 2 * canais, x }} };
+        ok = ExtAudioFileRead(f, &n, &l) == noErr;
+        if (!ok || n == 0) break;
+        ok = chromaprint_feed(c, x, (int)(n * canais));
+        faltam -= n;
+    }
+    NSData *d = nil;
+    uint32_t *crua = NULL;
+    int quantos = 0;
+    if (ok && chromaprint_finish(c) && chromaprint_get_raw_fingerprint(c, &crua, &quantos)) {
+        char *comprimida = NULL;
+        int bytes = 0;
+        // Uma faixa curta de mais dá zero elementos: guarda-se vazia, para não
+        // se voltar a ler em cada passagem.
+        if (quantos == 0) d = [NSData data];
+        else if (chromaprint_encode_fingerprint(crua, quantos, CHROMAPRINT_ALGORITHM_DEFAULT, &comprimida, &bytes, 0)) {
+            d = [NSData dataWithBytes:comprimida length:(NSUInteger)bytes];
+            chromaprint_dealloc(comprimida);
+        }
+        chromaprint_dealloc(crua);
+    }
+    if (c) chromaprint_free(c);
+    free(x);
+    ExtAudioFileDispose(f);
+    return d;
+}
+
+static int ZPModoImprimir(NSString *base, double minutos) {
+    if (gPar == 1) setpriority(PRIO_DARWIN_PROCESS, 0, PRIO_DARWIN_BG);
+    sqlite3 *db = ZPAbrirBase(base);
+    if (!db) return 1;
+    NSMutableArray<NSArray *> *porFazer = [NSMutableArray array];
+    sqlite3_stmt *s = NULL;
+    const char *sql =
+        "SELECT m.id, f.caminho, f.md5_audio"
+        "  FROM musicas m JOIN ficheiros f ON f.id = " kFicheiroPreferido
+        "  LEFT JOIN impressoes i ON i.musica = m.id"
+        " WHERE i.musica IS NULL OR i.md5_audio <> f.md5_audio"
+        " ORDER BY f.caminho";
+    if (sqlite3_prepare_v2(db, sql, -1, &s, NULL) != SQLITE_OK) {
+        fprintf(stderr, "%s\n", sqlite3_errmsg(db)); sqlite3_close(db); return 1;
+    }
+    while (sqlite3_step(s) == SQLITE_ROW) [porFazer addObject:@[ZPTexto(s, 0), ZPTexto(s, 1), ZPTexto(s, 2)]];
+    sqlite3_finalize(s);
+    s = NULL;
+    if (!porFazer.count) { printf("nada por imprimir\n"); sqlite3_close(db); return 0; }
+    if (sqlite3_prepare_v2(db, "INSERT OR REPLACE INTO impressoes (musica, md5_audio, impressao) VALUES (?, ?, ?)", -1, &s, NULL) != SQLITE_OK) {
+        fprintf(stderr, "%s\n", sqlite3_errmsg(db)); sqlite3_close(db); return 1;
+    }
+    // Aos lotes: calculam-se fora da base e gravam-se juntas numa transacção
+    // curta, que não prende o tocaTintas.
+    const double t0 = ZPAgora();
+    const NSUInteger lote = 16 * gPar;
+    NSUInteger novas = 0, falhas = 0;
+    for (NSUInteger de = 0; de < porFazer.count; de += lote) {
+        if (minutos > 0.0 && ZPAgora() - t0 > minutos * 60.0) break;
+        @autoreleasepool {
+            NSArray<NSArray *> *faixas = [porFazer subarrayWithRange:NSMakeRange(de, MIN(lote, porFazer.count - de))];
+            NSMutableDictionary<NSNumber *, NSData *> *feitas = [NSMutableDictionary dictionary];
+            NSOperationQueue *fila = [[NSOperationQueue alloc] init];
+            fila.maxConcurrentOperationCount = (NSInteger)gPar;
+            fila.qualityOfService = gPar == 1 ? NSQualityOfServiceBackground : NSQualityOfServiceUtility;
+            for (NSUInteger k = 0; k < faixas.count; ++k) {
+                [fila addOperationWithBlock:^{
+                    ZPAquecer(faixas[k][1], 20 << 20);   // chega para os dois minutos
+                    NSData *d = ZPImpressaoDaFaixa(faixas[k][1]);
+                    if (d) @synchronized (feitas) { feitas[@(k)] = d; }
+                }];
+            }
+            [fila waitUntilAllOperationsAreFinished];
+            BOOL aberta = sqlite3_exec(db, "BEGIN IMMEDIATE", NULL, NULL, NULL) == SQLITE_OK;
+            NSUInteger gravadas = 0;
+            for (NSUInteger k = 0; k < faixas.count; ++k) {
+                NSData *d = feitas[@(k)];
+                if (!d) { fprintf(stderr, "  sem impressão: %s\n", [faixas[k][1] UTF8String]); ++falhas; continue; }
+                sqlite3_reset(s);
+                sqlite3_bind_text(s, 1, [faixas[k][0] UTF8String], -1, SQLITE_TRANSIENT);
+                sqlite3_bind_text(s, 2, [faixas[k][2] UTF8String], -1, SQLITE_TRANSIENT);
+                if (d.length) sqlite3_bind_blob(s, 3, d.bytes, (int)d.length, SQLITE_TRANSIENT);
+                else sqlite3_bind_zeroblob(s, 3, 0);
+                if (aberta && sqlite3_step(s) == SQLITE_DONE) ++gravadas;
+                else { fprintf(stderr, "Não consegui guardar a impressão de %s: %s\n", [faixas[k][1] UTF8String], sqlite3_errmsg(db)); ++falhas; }
+            }
+            sqlite3_reset(s);
+            if (aberta && sqlite3_exec(db, "COMMIT", NULL, NULL, NULL) != SQLITE_OK) {
+                fprintf(stderr, "Não consegui guardar um lote: %s\n", sqlite3_errmsg(db));
+                sqlite3_exec(db, "ROLLBACK", NULL, NULL, NULL);
+                falhas += gravadas;
+                gravadas = 0;
+            }
+            novas += gravadas;
+            if (gPar > 1 && (de / lote) % 16 == 15) { printf("%lu/%lu  %.0f s\n", (unsigned long)(de + faixas.count), (unsigned long)porFazer.count, ZPAgora() - t0); fflush(stdout); }
+        }
+    }
+    sqlite3_finalize(s);
+    printf("impressões: %lu de %lu em %.0f s; %lu falhas\n", (unsigned long)novas, (unsigned long)porFazer.count, ZPAgora() - t0, (unsigned long)falhas);
+    sqlite3_close(db);
+    return 0;
+}
+
+#pragma mark Medir
+
+// As medidas de cada música: o que se pode dizer dela em palavras (depressa,
+// menor, despida, sem pulso certo), ao contrário das assinaturas do CLAP, que
+// juntam o que se parece sem dizer porquê. É a primeira camada do idioma dos
+// estilos (pedido do ZP a 2026-12-27 para o fado, a 2026-12-31 para tudo): o
+// «retrato» compara as de um género, de um intérprete ou de uma lista com as do
+// resto da fonoteca. Medem-se sobre a mistura; o que é só da voz (vibrato,
+// melisma, o atraso em relação à viola) precisa dela separada, e não está aqui.
+enum { kVersaoDasMedidas = 1, kFFTMed = 2048, kPassoMed = 512, kFaixasMed = 36 };
+static const double kTaxaMed = 22050.0, kSegundosMed = 300.0;
+typedef struct { double tempo, pulso, rubato, ataques, clareza, dinamica, brilho, grave, aspereza; int tom, menor; float croma[12]; int segundos; uint8_t cromas[300 * 12]; } ZPMedidas;
+
+static int ZPPorFloat(const void *a, const void *b) { const float x = *(const float *)a, y = *(const float *)b; return x < y ? -1 : x > y; }
+static float ZPPercentil(const float *v, NSUInteger n, double p) {
+    if (!n) return 0;
+    float *c = malloc(n * sizeof(float));
+    memcpy(c, v, n * sizeof(float));
+    qsort(c, n, sizeof(float), ZPPorFloat);
+    const float r = c[(NSUInteger)(p * (double)(n - 1) + 0.5)];
+    free(c);
+    return r;
+}
+
+// Mono a 22,05 kHz, até cinco minutos a partir do princípio.
+static float *ZPLerParaMedir(NSString *caminho, NSUInteger *quantas) {
+    ExtAudioFileRef f = NULL;
+    if (ExtAudioFileOpenURL((__bridge CFURLRef)[NSURL fileURLWithPath:caminho], &f) != noErr) return NULL;
+    AudioStreamBasicDescription fmt = {0};
+    UInt32 t = sizeof(fmt);
+    ExtAudioFileGetProperty(f, kExtAudioFileProperty_FileDataFormat, &t, &fmt);
+    const UInt32 canais = MAX(fmt.mChannelsPerFrame, 1u);
+    AudioStreamBasicDescription cliente = {
+        .mSampleRate = kTaxaMed, .mFormatID = kAudioFormatLinearPCM, .mFormatFlags = kAudioFormatFlagIsFloat | kAudioFormatFlagIsPacked,
+        .mBytesPerPacket = 4 * canais, .mFramesPerPacket = 1, .mBytesPerFrame = 4 * canais, .mChannelsPerFrame = canais, .mBitsPerChannel = 32,
+    };
+    enum { kBloco = 32768 };
+    const NSUInteger maximo = (NSUInteger)(kSegundosMed * kTaxaMed);
+    float *x = malloc(sizeof(float) * kBloco * canais), *mono = malloc(sizeof(float) * maximo);
+    BOOL ok = x && mono && ExtAudioFileSetProperty(f, kExtAudioFileProperty_ClientDataFormat, sizeof(cliente), &cliente) == noErr;
+    NSUInteger n = 0;
+    while (ok && n < maximo) {
+        UInt32 k = (UInt32)MIN((NSUInteger)kBloco, maximo - n);
+        AudioBufferList l = { .mNumberBuffers = 1, .mBuffers = {{ canais, k * 4 * canais, x }} };
+        ok = ExtAudioFileRead(f, &k, &l) == noErr;
+        if (!ok || k == 0) break;
+        for (UInt32 i = 0; i < k; ++i) { float soma = 0; for (UInt32 c = 0; c < canais; ++c) soma += x[i * canais + c]; mono[n + i] = soma / canais; }
+        n += k;
+    }
+    free(x);
+    ExtAudioFileDispose(f);
+    if (!ok) { free(mono); return NULL; }
+    *quantas = n;
+    return mono;
+}
+
+// A autocorrelação de e[0..n) no atraso d, por amostra.
+static double ZPAutocorrelacao(const float *e, NSInteger n, NSInteger d) {
+    if (d >= n) return 0;
+    float r = 0;
+    vDSP_dotpr(e, 1, e + d, 1, &r, (vDSP_Length)(n - d));
+    return (double)r / (double)(n - d);
+}
+
+static BOOL ZPMedirMono(const float *x, NSUInteger n, ZPMedidas *m) {
+    memset(m, 0, sizeof(*m));
+    const NSInteger quadros = n > kFFTMed ? (NSInteger)((n - kFFTMed) / kPassoMed + 1) : 0;
+    const double porSegundo = kTaxaMed / kPassoMed;
+    if (quadros < (NSInteger)(15 * porSegundo)) return NO;   // menos de 15 s: não há que medir
+    enum { kMeia = kFFTMed / 2 };
+    const vDSP_Length log2n = 11;
+    FFTSetup fft = vDSP_create_fftsetup(log2n, kFFTRadix2);
+    float janela[kFFTMed], bloco[kFFTMed], re[kMeia], im[kMeia], mag[kMeia];
+    vDSP_hann_window(janela, kFFTMed, vDSP_HANN_NORM);
+    // 36 faixas em escala logarítmica, de 60 Hz a 10 kHz, para os ataques.
+    int daFaixa[kMeia];
+    for (int k = 0; k < kMeia; ++k) {
+        const double hz = k * kTaxaMed / kFFTMed;
+        daFaixa[k] = hz < 60 ? -1 : MIN((int)(kFaixasMed * log(hz / 60.0) / log(10000.0 / 60.0)), kFaixasMed - 1);
+    }
+    float *ataque = calloc((size_t)quadros, sizeof(float)), *nivel = calloc((size_t)quadros, sizeof(float));
+    float *centro = calloc((size_t)quadros, sizeof(float)), *plano = calloc((size_t)quadros, sizeof(float));
+    float antes[kFaixasMed] = {0};
+    double graves = 0, energia = 0, fino[120] = {0};   // croma de 10 em 10 cêntimos
+    float *porSeg = calloc(300 * 120, sizeof(float));   // o mesmo, segundo a segundo
+    NSInteger comSom = 0;
+    for (NSInteger q = 0; q < quadros; ++q) {
+        const float *a = x + q * kPassoMed;
+        float rms = 0;
+        vDSP_rmsqv(a, 1, &rms, kFFTMed);
+        nivel[q] = 20.0f * log10f(MAX(rms, 1e-7f));
+        vDSP_vmul(a, 1, janela, 1, bloco, 1, kFFTMed);
+        DSPSplitComplex z = { re, im };
+        vDSP_ctoz((const DSPComplex *)bloco, 2, &z, 1, kMeia);
+        vDSP_fft_zrip(fft, &z, 1, log2n, FFT_FORWARD);
+        im[0] = 0;
+        vDSP_zvabs(&z, 1, mag, 1, kMeia);
+        float faixas[kFaixasMed] = {0};
+        double soma = 0, pesada = 0, logs = 0, lin = 0;
+        int nl = 0;
+        for (int k = 1; k < kMeia; ++k) {
+            const double hz = k * kTaxaMed / kFFTMed, e = (double)mag[k] * mag[k];
+            if (daFaixa[k] >= 0) faixas[daFaixa[k]] += mag[k];
+            soma += mag[k]; pesada += mag[k] * hz;
+            energia += e; if (hz < 200) graves += e;
+            if (hz >= 200 && hz <= 8000) { logs += log(e + 1e-12); lin += e + 1e-12; ++nl; }
+            // As notas: os picos entre 100 Hz e 2 kHz, com a altura afinada pelos vizinhos.
+            if (hz > 100 && hz < 2000 && k + 1 < kMeia && mag[k] > mag[k - 1] && mag[k] >= mag[k + 1]) {
+                const double l = log(mag[k - 1] + 1e-9), c = log(mag[k] + 1e-9), d = log(mag[k + 1] + 1e-9), den = l - 2 * c + d;
+                const double delta = fabs(den) > 1e-9 ? 0.5 * (l - d) / den : 0.0;
+                const double nota = 12.0 * log2((k + delta) * kTaxaMed / kFFTMed / 261.625565) + 120.0;
+                const int f = (int)floor(fmod(nota, 12.0) * 10.0 + 0.5) % 120;
+                fino[f] += sqrt(mag[k]);
+                porSeg[MIN((int)(q / porSegundo), 299) * 120 + f] += sqrtf(mag[k]);
+            }
+        }
+        double fluxo = 0;
+        for (int b = 0; b < kFaixasMed; ++b) {
+            const float l = log1pf(20.0f * faixas[b]);
+            if (q > 0) fluxo += MAX(l - antes[b], 0.0f);
+            antes[b] = l;
+        }
+        ataque[q] = (float)(fluxo / kFaixasMed);
+        if (nivel[q] > -60 && nl > 0 && soma > 0) {
+            centro[comSom] = (float)(pesada / soma);
+            plano[comSom++] = (float)(exp(logs / nl) / (lin / nl));
+        }
+    }
+    vDSP_destroy_fftsetup(fft);
+    const BOOL temSom = comSom > quadros / 4;
+    if (temSom) {
+        m->brilho = ZPPercentil(centro, (NSUInteger)comSom, 0.5);
+        m->aspereza = ZPPercentil(plano, (NSUInteger)comSom, 0.5);
+        m->grave = energia > 0 ? graves / energia : 0;
+        // A dinâmica: entre o piano e o forte, em blocos de 0,4 s, sem as pausas.
+        const NSInteger porBloco = (NSInteger)(0.4 * porSegundo);
+        float *blocos = malloc(sizeof(float) * (size_t)(quadros / porBloco + 1)), forte = ZPPercentil(nivel, (NSUInteger)quadros, 0.95);
+        NSUInteger nb = 0;
+        for (NSInteger q = 0; q + porBloco <= quadros; q += porBloco) {
+            float media = 0;
+            vDSP_meanv(nivel + q, 1, &media, (vDSP_Length)porBloco);
+            if (media > forte - 40) blocos[nb++] = media;
+        }
+        m->dinamica = ZPPercentil(blocos, nb, 0.95) - ZPPercentil(blocos, nb, 0.10);
+        free(blocos);
+
+        // Os ataques: máximos locais acima do que vai à volta.
+        const NSInteger volta = (NSInteger)(0.5 * porSegundo);
+        NSInteger quantos = 0, ultimo = -10;
+        float *liso = calloc((size_t)quadros, sizeof(float));
+        double corre = 0;
+        for (NSInteger q = 0; q < quadros; ++q) {   // média móvel de um segundo
+            corre += ataque[q];
+            if (q > 2 * volta) corre -= ataque[q - 2 * volta - 1];
+            if (q >= volta) liso[q - volta] = (float)(corre / MIN(q + 1, 2 * volta + 1));
+        }
+        for (NSInteger q = MAX(quadros - volta, 0); q < quadros; ++q) liso[q] = liso[MAX(quadros - volta - 1, 0)];
+        for (NSInteger q = 2; q + 2 < quadros; ++q) {
+            if (ataque[q] > ataque[q - 1] && ataque[q] >= ataque[q + 1] && ataque[q] >= ataque[q - 2] && ataque[q] >= ataque[q + 2]
+                && ataque[q] > 1.4f * liso[q] + 0.02f && q - ultimo >= 3) { ++quantos; ultimo = q; }
+        }
+        m->ataques = quantos / (quadros / porSegundo);
+
+        // O tempo: o atraso (0,3 a 1,5 s) com que os ataques mais se repetem, com
+        // preferência suave por 110 pulsações. Conta também o dobro do atraso.
+        for (NSInteger q = 0; q < quadros; ++q) liso[q] = ataque[q] - liso[q];
+        const NSInteger d0 = (NSInteger)(0.3 * porSegundo), d1 = (NSInteger)(1.5 * porSegundo);
+        const double r0 = ZPAutocorrelacao(liso, quadros, 0);
+        double melhor = -1, ac[256] = {0};
+        NSInteger dMelhor = d0;
+        for (NSInteger d = d0; d <= 2 * d1 + 1; ++d) ac[d] = ZPAutocorrelacao(liso, quadros, d);
+        for (NSInteger d = d0; d <= d1; ++d) {
+            const double oitavas = log2(d / porSegundo / (60.0 / 110.0));
+            const double v = (ac[d] + 0.5 * MAX(ac[2 * d], ac[2 * d + 1])) * exp(-0.5 * oitavas * oitavas / 0.8);
+            if (v > melhor) { melhor = v; dMelhor = d; }
+        }
+        double fina = dMelhor;
+        if (dMelhor > d0) {
+            const double l = ac[dMelhor - 1], c = ac[dMelhor], d = ac[dMelhor + 1], den = l - 2 * c + d;
+            if (den < 0) fina += MIN(MAX(0.5 * (l - d) / den, -0.5), 0.5);
+        }
+        m->tempo = 60.0 * porSegundo / fina;
+        m->pulso = r0 > 0 ? MIN(MAX(ac[dMelhor] / r0, 0.0), 1.0) : 0.0;
+        // O rubato: o mesmo atraso procurado em janelas de 8 s, a ±20 %.
+        const NSInteger J = (NSInteger)(8 * porSegundo), a0 = MAX((NSInteger)(fina * 0.8), 2), a1 = (NSInteger)(fina * 1.2) + 1;
+        double s1 = 0, s2 = 0, sp = 0;
+        for (NSInteger q = 0; q + J <= quadros; q += J / 2) {
+            double mv = 0, md = 0, bv[256] = {0};
+            NSInteger mi = 0;
+            for (NSInteger d = a0 - 1; d <= a1 + 1; ++d) bv[d] = ZPAutocorrelacao(liso + q, J, d);
+            for (NSInteger d = a0; d <= a1; ++d) if (bv[d] > mv) { mv = bv[d]; mi = d; }
+            if (mi == 0) continue;
+            const double den = bv[mi - 1] - 2 * bv[mi] + bv[mi + 1];
+            md = mi + (den < 0 ? MIN(MAX(0.5 * (bv[mi - 1] - bv[mi + 1]) / den, -0.5), 0.5) : 0);
+            s1 += mv * md; s2 += mv * md * md; sp += mv;
+        }
+        if (sp > 0) { const double me = s1 / sp; m->rubato = 100.0 * sqrt(MAX(s2 / sp - me * me, 0.0)) / me; }
+        free(liso);
+
+        // O tom: primeiro a afinação da gravação (os vinis e as fitas não estão a
+        // 440), depois os perfis de Krumhansl.
+        double cs = 0, sn = 0;
+        for (int f = 0; f < 120; ++f) { const double w = 2 * M_PI * (f % 10) / 10.0; cs += fino[f] * cos(w); sn += fino[f] * sin(w); }
+        const int desvio = (int)floor(10.0 * atan2(sn, cs) / (2 * M_PI) + 0.5);
+        double total = 0, c12[12] = {0};
+        for (int f = 0; f < 120; ++f) { const int g = ((f - desvio + 5 + 120) % 120) / 10; c12[g] += fino[f]; total += fino[f]; }
+        for (int k = 0; k < 12; ++k) m->croma[k] = total > 0 ? (float)(c12[k] / total) : 0;
+        m->segundos = MIN((int)(quadros / porSegundo), 300);
+        for (int t = 0; t < m->segundos; ++t) {
+            float c[12] = {0}, maior = 0;
+            for (int f = 0; f < 120; ++f) c[((f - desvio + 5 + 120) % 120) / 10] += porSeg[t * 120 + f];
+            for (int k = 0; k < 12; ++k) maior = MAX(maior, c[k]);
+            for (int k = 0; k < 12; ++k) m->cromas[t * 12 + k] = maior > 0 ? (uint8_t)(255.0f * c[k] / maior) : 0;
+        }
+        static const double perfil[2][12] = { { 6.35, 2.23, 3.48, 2.33, 4.38, 4.09, 2.52, 5.19, 2.39, 3.66, 2.29, 2.88 },
+                                              { 6.33, 2.68, 3.52, 5.38, 2.60, 3.53, 2.54, 4.75, 3.98, 2.69, 3.34, 3.17 } };
+        double primeiro = -2, segundo = -2;
+        for (int modo = 0; modo < 2; ++modo) for (int t = 0; t < 12; ++t) {
+            double ma = 0, mb = 0, ab = 0, aa = 0, bb = 0;
+            for (int k = 0; k < 12; ++k) { ma += c12[k] / 12; mb += perfil[modo][k] / 12; }
+            for (int k = 0; k < 12; ++k) { const double u = c12[(k + t) % 12] - ma, v = perfil[modo][k] - mb; ab += u * v; aa += u * u; bb += v * v; }
+            const double c = aa > 0 ? ab / sqrt(aa * bb) : 0;
+            if (c > primeiro) { segundo = primeiro; primeiro = c; m->tom = t; m->menor = modo; } else if (c > segundo) segundo = c;
+        }
+        m->clareza = primeiro - segundo;
+    }
+    free(ataque); free(nivel); free(centro); free(plano); free(porSeg);
+    return temSom;
+}
+
+static int ZPModoMedir(NSString *base, double minutos) {
+    if (gPar == 1) setpriority(PRIO_DARWIN_PROCESS, 0, PRIO_DARWIN_BG);
+    sqlite3 *db = ZPAbrirBase(base);
+    if (!db) return 1;
+    NSMutableArray<NSArray *> *porFazer = [NSMutableArray array];
+    sqlite3_stmt *s = NULL;
+    const char *sql =
+        "SELECT m.id, f.caminho, f.md5_audio FROM musicas m JOIN ficheiros f ON f.id = " kFicheiroPreferido
+        "  LEFT JOIN medidas i ON i.musica = m.id"
+        " WHERE i.musica IS NULL OR i.md5_audio <> f.md5_audio OR i.versao <> ?"
+        " ORDER BY (SELECT COUNT(*) FROM musicas o WHERE o.artista = m.artista AND o.titulo = m.titulo) > 1 DESC, f.caminho";   // as versões primeiro
+    if (sqlite3_prepare_v2(db, sql, -1, &s, NULL) != SQLITE_OK) { fprintf(stderr, "%s\n", sqlite3_errmsg(db)); sqlite3_close(db); return 1; }
+    sqlite3_bind_int(s, 1, kVersaoDasMedidas);
+    while (sqlite3_step(s) == SQLITE_ROW) [porFazer addObject:@[ZPTexto(s, 0), ZPTexto(s, 1), ZPTexto(s, 2)]];
+    sqlite3_finalize(s);
+    if (!porFazer.count) { printf("nada por medir\n"); sqlite3_close(db); return 0; }
+    s = NULL;
+    if (sqlite3_prepare_v2(db, "INSERT OR REPLACE INTO medidas (musica, md5_audio, versao, tempo, pulso, rubato, ataques, tom, menor, clareza,"
+                               " dinamica, brilho, grave, aspereza, croma, cromas) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", -1, &s, NULL) != SQLITE_OK) {
+        fprintf(stderr, "%s\n", sqlite3_errmsg(db)); sqlite3_close(db); return 1;
+    }
+    const double t0 = ZPAgora();
+    const NSUInteger lote = 16 * gPar;
+    NSUInteger novas = 0, falhas = 0;
+    for (NSUInteger de = 0; de < porFazer.count; de += lote) {
+        if (minutos > 0.0 && ZPAgora() - t0 > minutos * 60.0) break;
+        @autoreleasepool {
+            NSArray<NSArray *> *faixas = [porFazer subarrayWithRange:NSMakeRange(de, MIN(lote, porFazer.count - de))];
+            NSMutableDictionary<NSNumber *, NSData *> *feitas = [NSMutableDictionary dictionary];
+            NSOperationQueue *fila = [[NSOperationQueue alloc] init];
+            fila.maxConcurrentOperationCount = (NSInteger)gPar;
+            fila.qualityOfService = gPar == 1 ? NSQualityOfServiceBackground : NSQualityOfServiceUtility;
+            for (NSUInteger k = 0; k < faixas.count; ++k) {
+                [fila addOperationWithBlock:^{
+                    NSUInteger n = 0;
+                    ZPAquecer(faixas[k][1], 64 << 20);
+                    float *x = ZPLerParaMedir(faixas[k][1], &n);
+                    if (!x) return;
+                    ZPMedidas m;
+                    // Curta de mais ou muda: fica vazia, para não se voltar a ler.
+                    NSData *d = ZPMedirMono(x, n, &m) ? [NSData dataWithBytes:&m length:sizeof(m)] : [NSData data];
+                    free(x);
+                    @synchronized (feitas) { feitas[@(k)] = d; }
+                }];
+            }
+            [fila waitUntilAllOperationsAreFinished];
+            const BOOL aberta = sqlite3_exec(db, "BEGIN IMMEDIATE", NULL, NULL, NULL) == SQLITE_OK;
+            NSUInteger gravadas = 0;
+            for (NSUInteger k = 0; k < faixas.count; ++k) {
+                NSData *d = feitas[@(k)];
+                if (!d) { fprintf(stderr, "  sem medidas: %s\n", [faixas[k][1] UTF8String]); ++falhas; continue; }
+                sqlite3_reset(s);
+                sqlite3_clear_bindings(s);
+                sqlite3_bind_text(s, 1, [faixas[k][0] UTF8String], -1, SQLITE_TRANSIENT);
+                sqlite3_bind_text(s, 2, [faixas[k][2] UTF8String], -1, SQLITE_TRANSIENT);
+                sqlite3_bind_int(s, 3, kVersaoDasMedidas);
+                if (d.length) {
+                    const ZPMedidas *m = d.bytes;
+                    const double v[] = { m->tempo, m->pulso, m->rubato, m->ataques, m->tom, m->menor, m->clareza, m->dinamica, m->brilho, m->grave, m->aspereza };
+                    for (int c = 0; c < 11; ++c) sqlite3_bind_double(s, 4 + c, v[c]);
+                    sqlite3_bind_blob(s, 15, m->croma, sizeof(m->croma), SQLITE_TRANSIENT);
+                    sqlite3_bind_blob(s, 16, m->cromas, m->segundos * 12, SQLITE_TRANSIENT);
+                }
+                if (aberta && sqlite3_step(s) == SQLITE_DONE) ++gravadas; else ++falhas;
+            }
+            sqlite3_reset(s);
+            if (aberta && sqlite3_exec(db, "COMMIT", NULL, NULL, NULL) != SQLITE_OK) { sqlite3_exec(db, "ROLLBACK", NULL, NULL, NULL); falhas += gravadas; gravadas = 0; }
+            novas += gravadas;
+        }
+    }
+    sqlite3_finalize(s);
+    printf("medidas: %lu de %lu em %.0f s; %lu falhas\n", (unsigned long)novas, (unsigned long)porFazer.count, ZPAgora() - t0, (unsigned long)falhas);
     sqlite3_close(db);
     return 0;
 }
@@ -1472,21 +1960,122 @@ static int ZPModoEstacao(NSString *base, NSString *semente, NSUInteger quantas, 
 
 #pragma mark - Ordenar
 
-// O aleatório de uma lista M3U8 (pedido do ZP a 2026-12-14): a primeira faixa
-// sorteia-se no tocaTintas, e o resto da lista segue-a por semelhança, pela
-// regra da estação — em ondas, cada uma a ir de perto da semente para longe, e
-// a seguinte a voltar. Ao contrário da estação, não se escolhe nada: saem
-// todas as linhas que entraram, cada uma uma vez. Os limites por artista e por
-// álbum da estação não podem valer, por isso, mas serve-lhes de sucedâneo o
-// afastamento: uma faixa de um artista que tocou nas últimas três passa para
-// mais adiante, se houver outra para pôr no lugar dela (por semelhança pura, um
-// álbum tocava-se quase inteiro de seguida). As faixas sem assinatura
-// (ficheiros chegados há pouco, linhas do Música sem excerto) espalham-se ao
-// acaso.
+// O aleatório de uma lista M3U8, como o faria um locutor de rádio (pedidos do
+// ZP: a 2026-12-14, encadear por semelhança em ondas; a 2026-12-31, juntar tudo
+// o que se sabe das faixas). A primeira sorteia-se no tocaTintas; as outras
+// escolhem-se uma a uma, pela que melhor cai a seguir à que está a tocar:
+//
+//   - as ondas, como na estação: cada uma parte de perto da semente, afasta-se,
+//     e a seguinte volta;
+//   - a passagem: de entre as que servem à onda, a que soa mais parecida com a
+//     que acaba — mas não quase igual;
+//   - a mesma gravação (Chromaprint) e o mesmo título (outra versão da mesma
+//     canção) ficam longe: tão longe quanto a lista permite, até 60 faixas;
+//   - o artista não volta antes de três faixas (menos, se for mais de um quarto
+//     da lista), e o ideal são doze; o álbum também se afasta;
+//   - o que se ouviu nos últimos três dias fica para mais tarde;
+//   - um pouco de acaso, para a mesma semente não dar sempre a mesma ordem.
+//
+// Não se escolhe o que entra: saem todas as linhas, cada uma uma vez. Por isso
+// uma chave com muitas faixas por tocar ganha pressa, para não ficarem todas
+// para o fim. Sem assinatura (ficheiros chegados há pouco, linhas do Música sem
+// excerto), a faixa conta como de semelhança média e tem um lugar ao acaso na onda.
 //
 // LISTA é um ficheiro com uma linha por faixa — o caminho (NFC) ou
 // «musica:PID» —, a semente na primeira. Escreve as mesmas linhas pela ordem
 // nova, a semente à cabeça. Sai com 3 se a semente não tiver assinatura.
+
+typedef struct { uint32_t valor, faixa; } ZPMarcaDaImpressao;
+static int ZPPorValor(const void *a, const void *b) {
+    const ZPMarcaDaImpressao *x = a, *y = b;
+    if (x->valor != y->valor) return x->valor < y->valor ? -1 : 1;
+    return x->faixa < y->faixa ? -1 : x->faixa > y->faixa;
+}
+static int ZPPorPar(const void *a, const void *b) {
+    const uint64_t x = *(const uint64_t *)a, y = *(const uint64_t *)b;
+    return x < y ? -1 : x > y;
+}
+
+// A menor fracção de bits diferentes entre duas impressões, até 30 s de desvio
+// e com pelo menos 30 s em comum (como na janela Ligar faixas do Música).
+static double ZPDiferencaDasImpressoes(NSData *x, NSData *y) {
+    const uint32_t *a = x.bytes, *b = y.bytes;
+    const NSInteger na = (NSInteger)(x.length / 4), nb = (NSInteger)(y.length / 4), janela = 242;   // ~8,08 por segundo
+    double melhor = 1.0;
+    for (NSInteger d = -janela; d <= janela; ++d) {
+        const NSInteger de = MAX(0, -d), ate = MIN(na, nb - d);
+        if (ate - de < janela) continue;
+        NSInteger bits = 0;
+        for (NSInteger i = de; i < ate; ++i) bits += __builtin_popcount(a[i] ^ b[i + d]);
+        melhor = MIN(melhor, (double)bits / (32.0 * (ate - de)));
+    }
+    return melhor;
+}
+
+// Que faixas são a mesma gravação: grupo[i] fica com o menor índice do grupo.
+// Duas impressões da mesma gravação têm muitos valores exactamente iguais; os
+// pares que partilhem alguns comparam-se a sério. Devolve quantas têm par.
+static NSUInteger ZPGruposDaMesmaGravacao(NSArray<NSData *> *impressoes, NSUInteger *grupo) {
+    const NSUInteger n = impressoes.count;
+    size_t total = 0, k = 0;
+    for (NSUInteger i = 0; i < n; ++i) { grupo[i] = i; total += impressoes[i].length / 4; }
+    ZPMarcaDaImpressao *marcas = malloc(MAX(total, 1) * sizeof(*marcas));
+    for (NSUInteger i = 0; i < n; ++i) {
+        const uint32_t *v = impressoes[i].bytes;
+        for (size_t e = 0; e < impressoes[i].length / 4; ++e) {
+            if (e && v[e] == v[e - 1]) continue;   // som parado
+            marcas[k++] = (ZPMarcaDaImpressao){ v[e], (uint32_t)i };
+        }
+    }
+    qsort(marcas, k, sizeof(*marcas), ZPPorValor);
+    NSMutableData *pares = [NSMutableData data];
+    for (size_t de = 0; de < k; ) {
+        size_t ate = de + 1;
+        while (ate < k && marcas[ate].valor == marcas[de].valor) ++ate;
+        if (ate - de <= 24) {   // um valor que anda por todo o lado não distingue nada
+            for (size_t a = de; a < ate; ++a) {
+                for (size_t b = a + 1; b < ate; ++b) {
+                    if (marcas[a].faixa == marcas[b].faixa) continue;
+                    const uint64_t par = (uint64_t)marcas[a].faixa << 32 | marcas[b].faixa;
+                    [pares appendBytes:&par length:sizeof(par)];
+                }
+            }
+        }
+        de = ate;
+    }
+    free(marcas);
+    uint64_t *p = pares.mutableBytes;
+    const size_t np = pares.length / sizeof(uint64_t);
+    if (np) qsort(p, np, sizeof(*p), ZPPorPar);
+    for (size_t de = 0; de < np; ) {
+        size_t ate = de + 1;
+        while (ate < np && p[ate] == p[de]) ++ate;
+        if (ate - de >= 6) {
+            const NSUInteger a = (NSUInteger)(p[de] >> 32), b = (NSUInteger)(p[de] & 0xffffffff);
+            if (grupo[a] != grupo[b] && ZPDiferencaDasImpressoes(impressoes[a], impressoes[b]) <= 0.15) {
+                const NSUInteger fica = MIN(grupo[a], grupo[b]), sai = MAX(grupo[a], grupo[b]);
+                for (NSUInteger i = 0; i < n; ++i) if (grupo[i] == sai) grupo[i] = fica;
+            }
+        }
+        de = ate;
+    }
+    NSUInteger *quantas = calloc(MAX(n, 1), sizeof(NSUInteger)), comPar = 0;
+    for (NSUInteger i = 0; i < n; ++i) ++quantas[grupo[i]];
+    for (NSUInteger i = 0; i < n; ++i) comPar += quantas[grupo[i]] > 1;
+    free(quantas);
+    return comPar;
+}
+
+// O que se afasta: para cada faixa, a chave (gravação, título, artista, álbum).
+enum { kGravacao, kTitulo, kArtista, kAlbum, kAfastamentos };
+static const double kPesoDoAfastamento[kAfastamentos]  = { 12.0, 12.0, 1.5, 1.0 };
+static const double kMaiorAfastamento[kAfastamentos]   = { 60.0, 60.0, 12.0, 20.0 };
+static const double kPesoDaPressa[kAfastamentos]       = { 0.5, 0.5, 12.0, 0.5 };
+static const double kPesoDaOnda = 4.0, kPesoDaPassagem = 0.5, kPesoDoOuvido = 2.0, kPesoDoAcaso = 0.4;
+static const double kArtistaLogoAseguir = 8.0;   // nas três faixas seguintes
+static const float  kQuaseIgual = 0.93f;         // acima disto não é uma boa passagem, é a mesma coisa outra vez
+static const double kDiasDoOuvido = 3.0;
+
 static int ZPModoOrdenar(NSString *base, NSString *ficheiroDaLista) {
     NSString *texto = [NSString stringWithContentsOfFile:ficheiroDaLista encoding:NSUTF8StringEncoding error:NULL];
     if (!texto) { fprintf(stderr, "Não consegui ler «%s».\n", ficheiroDaLista.UTF8String); return 1; }
@@ -1498,30 +2087,36 @@ static int ZPModoOrdenar(NSString *base, NSString *ficheiroDaLista) {
         [vistas addObject:linha];
         [linhas addObject:linha];
     }
-    NSUInteger n = linhas.count;
+    const NSUInteger n = linhas.count;
     if (n == 0) return 0;
     if (n <= 2) { for (NSString *l in linhas) printf("%s\n", l.UTF8String); return 0; }
 
     sqlite3 *db = ZPAbrirBase(base);
     if (!db) return 1;
     sqlite3 *mapa = ZPAbrirMapa();
-    // De cada linha: a assinatura (fina, se a música já a tiver) e o artista e
-    // o álbum, para o afastamento.
+    // De cada linha: a assinatura (fina, se a música já a tiver), a impressão,
+    // quem é, e há quantos dias se ouviu.
     float *vectores = calloc(n * kDimensao, sizeof(float));
     BOOL *temVector = calloc(n, sizeof(BOOL));
-    NSMutableArray<NSString *> *artistas = [NSMutableArray arrayWithCapacity:n];
+    double *dias = malloc(n * sizeof(double));
+    NSMutableArray<NSString *> *artistas = [NSMutableArray array], *albuns = [NSMutableArray array], *titulos = [NSMutableArray array];
+    NSMutableArray<NSData *> *impressoes = [NSMutableArray array];
     sqlite3_stmt *doFicheiro = NULL, *doMusica = NULL;
     sqlite3_prepare_v2(db, "SELECT m.artista, m.album, (SELECT a.vector FROM assinaturas a WHERE a.musica = m.id"
-                           " AND a.modelo IN (?2, ?3) ORDER BY a.modelo = ?3 DESC LIMIT 1)"
+                           " AND a.modelo IN (?2, ?3) ORDER BY a.modelo = ?3 DESC LIMIT 1), m.titulo,"
+                           " (SELECT i.impressao FROM impressoes i WHERE i.musica = m.id),"
+                           " julianday('now') - julianday((SELECT MAX(o.quando) FROM audicoes o WHERE o.musica = m.id))"
                            " FROM ficheiros f JOIN musicas m ON m.id = f.musica WHERE f.caminho = ?1", -1, &doFicheiro, NULL);
-    if (mapa) sqlite3_prepare_v2(mapa, "SELECT f.artista, f.album, a.vector FROM faixas f"
+    if (mapa) sqlite3_prepare_v2(mapa, "SELECT f.artista, f.album, a.vector, f.titulo FROM faixas f"
                                        " LEFT JOIN assinaturas a ON a.faixa = f.id AND a.modelo = ?2 WHERE f.pid = ?1",
                                  -1, &doMusica, NULL);
     for (NSUInteger i = 0; i < n; ++i) {
         NSString *linha = linhas[i];
         BOOL doMapa = [linha hasPrefix:@"musica:"];
         sqlite3_stmt *s = doMapa ? doMusica : doFicheiro;
-        NSString *artista = @"", *album = @"";
+        NSString *artista = @"", *album = @"", *titulo = @"";
+        NSData *impressao = [NSData data];
+        dias[i] = DBL_MAX;
         if (s) {
             sqlite3_reset(s);
             sqlite3_bind_text(s, 1, (doMapa ? [linha substringFromIndex:7].uppercaseString : linha.precomposedStringWithCanonicalMapping).UTF8String,
@@ -1531,14 +2126,28 @@ static int ZPModoOrdenar(NSString *base, NSString *ficheiroDaLista) {
             if (sqlite3_step(s) == SQLITE_ROW) {
                 artista = ZPTexto(s, 0);
                 album = ZPTexto(s, 1);
+                titulo = ZPTexto(s, 3);
                 if (sqlite3_column_bytes(s, 2) == kBytesDaAssinatura) {
                     ZPAssinaturaParaVector(sqlite3_column_blob(s, 2), vectores + i * kDimensao);
                     temVector[i] = YES;
                 }
+                if (!doMapa) {
+                    uint32_t *crua = NULL;
+                    int quantos = 0, algoritmo = 0;
+                    const int bytes = sqlite3_column_bytes(s, 4);
+                    if (bytes > 0 && chromaprint_decode_fingerprint(sqlite3_column_blob(s, 4), bytes, &crua, &quantos, &algoritmo, 0)) {
+                        if (quantos > 0) impressao = [NSData dataWithBytes:crua length:(NSUInteger)quantos * 4];
+                        chromaprint_dealloc(crua);
+                    }
+                    if (sqlite3_column_type(s, 5) != SQLITE_NULL) dias[i] = sqlite3_column_double(s, 5);
+                }
             }
         }
-        // A chave do artista; sem artista conhecido, a própria linha (não se afasta de nada).
+        // Sem dados, a chave é a própria linha: não se afasta de nada.
         [artistas addObject:artista.length ? ZPChaveDoArtista(artista, album) : linha];
+        [albuns addObject:album.length ? ZPChaveDoAlbum(album) : linha];   // sem o artista: uma colectânea é um álbum só
+        [titulos addObject:titulo];
+        [impressoes addObject:impressao];
     }
     sqlite3_finalize(doFicheiro);
     sqlite3_finalize(doMusica);
@@ -1546,67 +2155,125 @@ static int ZPModoOrdenar(NSString *base, NSString *ficheiroDaLista) {
     sqlite3_close(db);
     if (!temVector[0]) {
         fprintf(stderr, "A semente «%s» não tem assinatura.\n", linhas[0].UTF8String);
-        free(vectores); free(temVector);
+        free(vectores); free(temVector); free(dias);
         return 3;
     }
 
-    // Semelhança à semente das que têm assinatura, por ordem decrescente.
-    NSMutableArray<NSNumber *> *comVector = [NSMutableArray array], *semVector = [NSMutableArray array];
-    for (NSUInteger i = 1; i < n; ++i) [(temVector[i] ? comVector : semVector) addObject:@(i)];
-    NSUInteger m = comVector.count;
-    float *semelhanca = malloc(MAX(m, 1) * sizeof(float));
-    vDSP_Length *ordem = malloc(MAX(m, 1) * sizeof(vDSP_Length));
-    for (NSUInteger k = 0; k < m; ++k) {
-        float c = 0;
-        vDSP_dotpr(vectores, 1, vectores + comVector[k].unsignedIntegerValue * kDimensao, 1, &c, kDimensao);
-        semelhanca[k] = c;
-        ordem[k] = k;
+    // As chaves, em números. Um título entre parênteses que seja o de outra
+    // faixa da lista é a mesma canção: «Saudades de Ti (Só à Noitinha)».
+    NSUInteger *chave[kAfastamentos];
+    for (int c = 0; c < kAfastamentos; ++c) chave[c] = malloc(n * sizeof(NSUInteger));
+    const NSUInteger comPar = ZPGruposDaMesmaGravacao(impressoes, chave[kGravacao]);
+    NSCountedSet<NSString *> *principais = [NSCountedSet set];
+    NSMutableArray<NSString *> *chavesDosTitulos = [NSMutableArray arrayWithCapacity:n];
+    for (NSUInteger i = 0; i < n; ++i) {
+        NSString *k = titulos[i].length ? ZPChaveDoTitulo(titulos[i]) : @"";
+        if (!k.length) k = linhas[i];
+        [chavesDosTitulos addObject:k];
+        [principais addObject:k];
     }
-    if (m) vDSP_vsorti(semelhanca, ordem, NULL, m, -1);
-
-    // As ondas, como na estação (ver ZPModoEstacao).
-    NSUInteger ondas = MAX(MIN(gOndas, m), (NSUInteger)1);
-    NSMutableArray<NSNumber *> *sequencia = [NSMutableArray arrayWithCapacity:n];
-    for (NSUInteger onda = 0; onda < ondas; ++onda) {
-        for (NSUInteger k = onda; k < m; k += ondas) [sequencia addObject:comVector[ordem[k]]];
+    for (NSUInteger i = 0; i < n; ++i) {
+        const NSRange a = [titulos[i] rangeOfString:@"("], b = [titulos[i] rangeOfString:@")" options:NSBackwardsSearch];
+        if (a.location == NSNotFound || b.location == NSNotFound || b.location <= a.location + 1) continue;
+        NSString *k = ZPChaveDoTitulo([titulos[i] substringWithRange:NSMakeRange(a.location + 1, b.location - a.location - 1)]);
+        if (k.length && [principais countForObject:k] && [principais countForObject:chavesDosTitulos[i]] == 1) chavesDosTitulos[i] = k;
     }
-    free(semelhanca);
-    free(ordem);
-    free(vectores);
-    free(temVector);
-
-    // As sem assinatura, ao acaso pelo meio.
-    for (NSNumber *i in semVector) {
-        [sequencia insertObject:i atIndex:arc4random_uniform((uint32_t)sequencia.count + 1)];
-    }
-
-    // O afastamento: a seguir a cada faixa vem a primeira das que faltam cujo
-    // artista não tocou nas últimas três. Só a anterior não chegava: um artista
-    // que domine a vizinhança da semente saía uma faixa sim, outra não (a
-    // Billie Holiday, na Jazz, a partir da Sarah Vaughan). Se não houver
-    // nenhuma assim, o intervalo encolhe; no fim, vai a primeira.
-    static const NSUInteger kIntervalo = 3;
-    NSMutableArray<NSNumber *> *saida = [NSMutableArray arrayWithObject:@0];
-    NSUInteger adiadas = 0;
-    while (sequencia.count) {
-        NSUInteger j = NSNotFound;
-        for (NSUInteger intervalo = kIntervalo; intervalo > 0 && j == NSNotFound; --intervalo) {
-            NSMutableSet<NSString *> *recentes = [NSMutableSet set];
-            for (NSUInteger k = saida.count > intervalo ? saida.count - intervalo : 0; k < saida.count; ++k) {
-                [recentes addObject:artistas[saida[k].unsignedIntegerValue]];
-            }
-            for (NSUInteger x = 0; x < sequencia.count; ++x) {
-                if (![recentes containsObject:artistas[sequencia[x].unsignedIntegerValue]]) { j = x; break; }
-            }
+    NSArray<NSArray<NSString *> *> *nomes = @[ @[], chavesDosTitulos, artistas, albuns ];
+    for (int c = kTitulo; c < kAfastamentos; ++c) {
+        NSMutableDictionary<NSString *, NSNumber *> *indice = [NSMutableDictionary dictionary];
+        for (NSUInteger i = 0; i < n; ++i) {
+            NSNumber *k = indice[nomes[c][i]];
+            if (!k) indice[nomes[c][i]] = k = @(indice.count);
+            chave[c][i] = k.unsignedIntegerValue;
         }
-        if (j == NSNotFound) j = 0;
-        if (j > 0) ++adiadas;
-        [saida addObject:sequencia[j]];
-        [sequencia removeObjectAtIndex:j];
     }
-    fprintf(stderr, "ordenar: %lu faixas, %lu sem assinatura, %lu ondas, %lu adiadas por o artista ter tocado há pouco\n",
-            (unsigned long)n, (unsigned long)semVector.count, (unsigned long)ondas, (unsigned long)adiadas);
-    for (NSNumber *i in saida) printf("%s\n", linhas[i.unsignedIntegerValue].UTF8String);
+    // Quantas há de cada chave, por tocar; onde tocou a última; e a distância que
+    // se quer entre elas: três quintos da que teriam repartidas por igual.
+    double *distancia[kAfastamentos];
+    NSUInteger *faltam[kAfastamentos], *quantas[kAfastamentos];
+    NSInteger *ultima[kAfastamentos];
+    for (int c = 0; c < kAfastamentos; ++c) {
+        distancia[c] = calloc(n, sizeof(double));
+        faltam[c] = calloc(n, sizeof(NSUInteger));
+        quantas[c] = calloc(n, sizeof(NSUInteger));
+        ultima[c] = malloc(n * sizeof(NSInteger));
+        for (NSUInteger i = 0; i < n; ++i) { ++faltam[c][chave[c][i]]; ++quantas[c][chave[c][i]]; ultima[c][i] = -1; }
+        for (NSUInteger i = 0; i < n; ++i) if (faltam[c][i] > 1) distancia[c][i] = MIN(kMaiorAfastamento[c], 0.6 * n / faltam[c][i]);
+    }
+
+    // O lugar de cada faixa na ordem de semelhança à semente, de 0 (a mais
+    // parecida) a 1.
+    double *lugar = malloc(n * sizeof(double));
+    float *semelhanca = malloc(n * sizeof(float));
+    vDSP_Length *ordem = malloc(n * sizeof(vDSP_Length));
+    NSUInteger m = 0;
+    vDSP_mmul(vectores, 1, vectores, 1, semelhanca, 1, n, 1, kDimensao);
+    for (NSUInteger i = 1; i < n; ++i) if (temVector[i]) ordem[m++] = i;
+    if (m) vDSP_vsorti(semelhanca, ordem, NULL, m, -1);
+    for (NSUInteger i = 0; i < n; ++i) lugar[i] = arc4random_uniform(1000001) / 1e6;
+    for (NSUInteger k = 0; k < m; ++k) lugar[ordem[k]] = m > 1 ? (double)k / (m - 1) : 0.0;
+    const NSUInteger sem = n - 1 - m;
+
+    // A média e o desvio da semelhança entre faixas desta lista: o que é uma boa
+    // passagem numa lista de fado não é o mesmo que numa de tudo um pouco.
+    double soma = 0.0, quadrados = 0.0;
+    NSUInteger amostras = 0;
+    for (NSUInteger a = 0; a < 2000 && m > 1; ++a) {
+        const NSUInteger x = ordem[arc4random_uniform((uint32_t)m)], y = ordem[arc4random_uniform((uint32_t)m)];
+        if (x == y) continue;
+        float c = 0;
+        vDSP_dotpr(vectores + x * kDimensao, 1, vectores + y * kDimensao, 1, &c, kDimensao);
+        soma += c; quadrados += (double)c * c; ++amostras;
+    }
+    const double media = amostras ? soma / amostras : 0.0;
+    const double desvio = amostras ? MAX(sqrt(MAX(quadrados / amostras - media * media, 0.0)), 1e-3) : 1.0;
+
+    const NSUInteger ondas = MAX(MIN(gOndas, n - 1), (NSUInteger)1);
+    BOOL *tocou = calloc(n, sizeof(BOOL));
+    NSUInteger *saida = malloc(n * sizeof(NSUInteger));
+    saida[0] = 0;
+    for (NSUInteger p = 0; ; ) {
+        const NSUInteger agora = saida[p];
+        tocou[agora] = YES;
+        for (int c = 0; c < kAfastamentos; ++c) { ultima[c][chave[c][agora]] = (NSInteger)p; --faltam[c][chave[c][agora]]; }
+        if (++p == n) break;
+        vDSP_mmul(vectores, 1, vectores + agora * kDimensao, 1, semelhanca, 1, n, 1, kDimensao);
+        double inteira = 0.0;
+        const double fase = modf((double)(p - 1) * ondas / (n - 1), &inteira);   // onde se vai na onda
+        const double restam = (double)(n - p);
+        double melhor = DBL_MAX;
+        NSUInteger escolhida = NSNotFound;
+        for (NSUInteger i = 0; i < n; ++i) {
+            if (tocou[i]) continue;
+            double custo = kPesoDaOnda * fabs(lugar[i] - fase) + kPesoDoAcaso * arc4random_uniform(1000001) / 1e6;
+            if (temVector[i] && temVector[agora]) {
+                custo -= kPesoDaPassagem * MIN(MAX((semelhanca[i] - media) / desvio, -2.0), 1.5);
+                if (semelhanca[i] > kQuaseIgual) custo += 1.0;
+            }
+            if (dias[i] < kDiasDoOuvido) custo += kPesoDoOuvido * (1.0 - dias[i] / kDiasDoOuvido) * MAX(0.0, 1.0 - 2.0 * p / n);
+            for (int c = 0; c < kAfastamentos; ++c) {
+                const NSUInteger k = chave[c][i];
+                const double D = distancia[c][k];
+                if (D <= 0.0) continue;
+                const NSInteger passaram = ultima[c][k] < 0 ? NSIntegerMax : (NSInteger)p - ultima[c][k];
+                if (passaram < D) custo += kPesoDoAfastamento[c] * (1.0 - (passaram - 1) / D);
+                // A pressa: a chave que está atrasada (por tocar, uma parte maior
+                // do que resta do que a que era da lista) passa à frente, senão
+                // o artista com mais faixas ficava todo para o fim.
+                else custo -= kPesoDaPressa[c] * MIN(MAX(faltam[c][k] * (double)n / (quantas[c][k] * restam) - 1.0, 0.0), 2.0);
+                // Três faixas de outros pelo meio; menos, se o artista tiver mais de
+                // um quarto da lista (senão as que sobrassem tocavam-se de seguida).
+                if (c == kArtista && passaram <= MIN(3.0, floor((double)n / quantas[c][k]) - 1.0)) custo += kArtistaLogoAseguir;
+            }
+            if (custo < melhor) { melhor = custo; escolhida = i; }
+        }
+        saida[p] = escolhida;
+    }
+    fprintf(stderr, "ordenar: %lu faixas, %lu sem assinatura, %lu ondas, %lu com outra igual na lista (a mesma gravação)\n",
+            (unsigned long)n, (unsigned long)sem, (unsigned long)ondas, (unsigned long)comPar);
+    for (NSUInteger p = 0; p < n; ++p) printf("%s\n", linhas[saida[p]].UTF8String);
+    for (int c = 0; c < kAfastamentos; ++c) { free(chave[c]); free(distancia[c]); free(faltam[c]); free(quantas[c]); free(ultima[c]); }
+    free(vectores); free(temVector); free(dias); free(lugar); free(semelhanca); free(ordem); free(tocou); free(saida);
     return 0;
 }
 
@@ -2587,6 +3254,9 @@ int main(int argc, const char *argv[]) {
             } else if ([a isEqualToString:@"--minutos"] && i + 1 < args.count) {
                 minutos = args[i + 1].doubleValue;
                 [args removeObjectsInRange:NSMakeRange(i, 2)];
+            } else if ([a isEqualToString:@"--par"] && i + 1 < args.count) {
+                gPar = (NSUInteger)MIN(MAX(args[i + 1].integerValue, 1), 8);
+                [args removeObjectsInRange:NSMakeRange(i, 2)];
             } else if ([a isEqualToString:@"--mapa"] && i + 1 < args.count) {
                 gMapa = args[i + 1];
                 [args removeObjectsInRange:NSMakeRange(i, 2)];
@@ -2631,7 +3301,32 @@ int main(int argc, const char *argv[]) {
         gModeloCaminho = modeloCaminho;
         gSoCPU = soCPU;
         if (args.count == 2 && [args[0] isEqualToString:@"actualizar"]) return ZPModoActualizar(args[1]);
-        if (args.count == 2 && [args[0] isEqualToString:@"refinar"]) return ZPModoRefinar(args[1], minutos);
+        if (args.count == 2 && [args[0] isEqualToString:@"refinar"]) {
+            // O tempo que sobrar do refinar vai para as impressões das músicas
+            // novas: a aplicação não precisa de outro pedido.
+            const double t0 = ZPAgora();
+            const int estado = ZPModoRefinar(args[1], minutos);
+            const double sobram = minutos - (ZPAgora() - t0) / 60.0;
+            if (estado != 0 || (minutos > 0.0 && sobram <= 0.0)) return estado;
+            const int impressas = ZPModoImprimir(args[1], minutos > 0.0 ? sobram : 0.0);
+            const double restam = minutos - (ZPAgora() - t0) / 60.0;
+            if (impressas != 0 || (minutos > 0.0 && restam <= 0.0)) return impressas;
+            return ZPModoMedir(args[1], minutos > 0.0 ? restam : 0.0);
+        }
+        if (args.count == 2 && [args[0] isEqualToString:@"imprimir"]) return ZPModoImprimir(args[1], minutos);
+        if (args.count == 2 && [args[0] isEqualToString:@"medir"]) return ZPModoMedir(args[1], minutos);
+        if (args.count == 2 && [args[0] isEqualToString:@"medir-ficheiro"]) {   // ensaio: as medidas de um ficheiro só
+            NSUInteger n = 0;
+            float *x = ZPLerParaMedir(args[1], &n);
+            ZPMedidas m;
+            if (!x || !ZPMedirMono(x, n, &m)) return 1;
+            printf("%.1f\t%.3f\t%.2f\t%.2f\t%d\t%d\t%.3f\t%.1f\t%.0f\t%.3f\t%.4f\n", m.tempo, m.pulso, m.rubato, m.ataques, m.tom, m.menor, m.clareza, m.dinamica, m.brilho, m.grave, m.aspereza);
+            if (getenv("ZP_CROMAS")) {   // ensaio: as notas ao longo da música, para comparar melodias fora da base de dados
+                FILE *g = fopen(getenv("ZP_CROMAS"), "wb");
+                if (g) { fwrite(m.cromas, 12, (size_t)m.segundos, g); fclose(g); }
+            }
+            return 0;
+        }
         if (args.count == 3 && [args[0] isEqualToString:@"associar"] && artista.length) {
             return ZPModoAssociar(args[1], args[2], artista, titulo ?: @"", semente, quantas == 50 ? 24 : quantas);
         }
@@ -2653,6 +3348,8 @@ int main(int argc, const char *argv[]) {
         if (args.count != 2) {
             fprintf(stderr, "uso: vectorizar actualizar BASE\n"
                             "     vectorizar refinar BASE [--minutos N] [--limpar]\n"
+                            "     vectorizar imprimir BASE [--minutos N] [--par N]\n"
+                            "     vectorizar medir BASE [--minutos N] [--par N]\n"
                             "     vectorizar reassinar MAPA [--minutos N]\n"
                             "     vectorizar associar BASE MAPA --artista A [--titulo T] [--semente (caminho | uuid | musica:PID)] [-n 24]\n"
                             "     vectorizar descobertas MAPA [BASE [--semente S]] [-n 50]\n"

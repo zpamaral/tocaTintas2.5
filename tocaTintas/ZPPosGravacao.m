@@ -1245,6 +1245,34 @@ static NSArray<NSDictionary<NSNumber *, NSNumber *> *> *ZPSomasNoCTDB(NSArray<NS
     return alguma ? somas : nil;
 }
 
+// O grupo de edições pelo artista e pelo álbum, só para lhe procurar os CD. O
+// «Maldição» da Amália (2026-12-31) ficou por verificar porque o CD de 2008 tem
+// a primeira e a última faixas com outra duração: nenhuma edição batia, não se
+// sabia o grupo, e as durações davam um TOC que não há. O CD estava nas duas
+// bases, e o som coincidia. Aqui o nome chega, porque quem decide é o som. O
+// título tem de ser o mesmo; havendo mais de um grupo assim, o do álbum. nil se
+// não o houver, for ambíguo ou o MusicBrainz não responder (*respondeu a NO).
+static NSString *ZPGrupoPeloNome(NSString *artista, NSString *album, BOOL *respondeu) {
+    *respondeu = YES;
+    if (!artista.length || !album.length) return nil;
+    NSString *(^simples)(NSString *) = ^(NSString *t) {
+        NSString *s = [t stringByFoldingWithOptions:NSCaseInsensitiveSearch | NSDiacriticInsensitiveSearch | NSWidthInsensitiveSearch locale:nil];
+        return [[s componentsSeparatedByCharactersInSet:NSCharacterSet.alphanumericCharacterSet.invertedSet] componentsJoinedByString:@""];
+    };
+    [NSThread sleepForTimeInterval:1.1];   // um pedido por segundo ao MusicBrainz
+    NSString *q = [NSString stringWithFormat:@"releasegroup:\"%@\" AND artist:\"%@\"", [album stringByReplacingOccurrencesOfString:@"\"" withString:@""],
+                   [artista stringByReplacingOccurrencesOfString:@"\"" withString:@""]];
+    NSDictionary *r = ZPPedirJSON(ZPEndereco(@"https://musicbrainz.org/ws/2/release-group/", @{ @"query": q, @"fmt": @"json", @"limit": @"10" }), respondeu);
+    NSMutableArray<NSDictionary *> *iguais = [NSMutableArray array], *albuns = [NSMutableArray array];
+    for (NSDictionary *g in r[@"release-groups"]) {
+        if (![simples([ZPOuNada(g[@"title"]) description] ?: @"") isEqualToString:simples(album)]) continue;
+        [iguais addObject:g];
+        if ([ZPOuNada(g[@"primary-type"]) isEqual:@"Album"]) [albuns addObject:g];
+    }
+    NSArray<NSDictionary *> *bons = iguais.count == 1 ? iguais : albuns;
+    return bons.count == 1 ? ZPOuNada(bons[0][@"id"]) : nil;
+}
+
 // Os TOC de CD do grupo, sem repetir: cada um com os deslocamentos (em
 // sectores, com os 150 do princípio) e o fim, e o que o AccurateRip e o CTDB
 // têm dele: em «somas», por faixa, um dicionário soma v1 ou v2 → confiança
@@ -1455,7 +1483,7 @@ static long ZPComPausaRepostaCTDB(const ZPGravacao *g, const ZPCorreccao *cs, in
 // que coincida só com ele fica presa ali como ficaria pelo AccurateRip. Em
 // «ctdb» fica a confiança dele.
 static NSString *ZPAlinharPeloAccurateRip(const ZPGravacao *g, const ZPCorreccao *cs, int nc, NSArray<NSMutableDictionary *> *faixas,
-                                          NSString *grupo, NSArray<NSNumber *> *numeros, NSArray<NSNumber *> *discos, NSArray<NSNumber *> *totais,
+                                          NSString *grupo, NSString *artista, NSString *album, NSArray<NSNumber *> *numeros, NSArray<NSNumber *> *discos, NSArray<NSNumber *> *totais,
                                           NSDictionary<NSNumber *, NSArray<NSNumber *> *> *duracoes) {
     const long long M = llround(kZPProcuraAR * g->taxa);
     if (llround(g->taxa) != 44100) return nil;
@@ -1465,6 +1493,10 @@ static NSString *ZPAlinharPeloAccurateRip(const ZPGravacao *g, const ZPCorreccao
     for (NSUInteger i = 0; i < faixas.count; ++i) {
         if (tocs[discos[i]]) continue;
         BOOL ok = YES, okDuracoes = YES;
+        if (!grupo.length) {
+            grupo = ZPGrupoPeloNome(artista, album, &ok);
+            if (!ok) semResposta = YES;
+        }
         NSMutableArray<NSDictionary *> *deste = [ZPDiscosPelasDuracoes(duracoes[discos[i]] ?: @[], &okDuracoes) mutableCopy];
         for (NSDictionary *t in ZPDiscosNoAccurateRip(grupo, discos[i].longValue, totais[i].longValue, &ok)) {
             BOOL repetido = NO;
@@ -1561,7 +1593,7 @@ static NSString *ZPAlinharPeloAccurateRip(const ZPGravacao *g, const ZPCorreccao
     for (NSString *c in peso) if (!melhor || peso[c].longValue > peso[melhor].longValue) melhor = c;
     if (!todosOsTOC.count) {
         return semResposta ? @"AccurateRip e CTDB: o MusicBrainz, o AccurateRip ou o CTDB não responderam; cortes sem verificação."
-                           : @"AccurateRip e CTDB: nenhuma das bases tem o disco, nem pelas durações nem pelos CD do MusicBrainz; cortes sem verificação.";
+                           : @"AccurateRip e CTDB: não encontrei o CD, nem pelas durações nem pelos que o MusicBrainz conhece (pode lá estar com outras durações); cortes sem verificação.";
     }
     // As faixas: pelo princípio de disco do álbum; uma que só coincida noutro
     // (uma pausa entre faixas parte a cadeia) fica no seu. As que não coincidem
@@ -1986,9 +2018,11 @@ static void ZPCortarPelaTOC(const ZPGravacao *g, NSArray<NSMutableDictionary *> 
     // ficam só as perguntas de cinco em cinco segundos.
     NSMutableArray<NSMutableArray<NSNumber *> *> *inicios = [NSMutableArray array];
     NSMutableArray<NSMutableArray<NSNumber *> *> *tramasDosPontos = [NSMutableArray array];
+    NSMutableArray<NSMutableArray<NSNumber *> *> *semAcerto = [NSMutableArray array];   // os mesmos inícios, sem o acerto pela demora
     for (NSUInteger i = 0; i < faixas.count; ++i) {
         [inicios addObject:[NSMutableArray array]];
         [tramasDosPontos addObject:[NSMutableArray array]];
+        [semAcerto addObject:[NSMutableArray array]];
     }
     NSMutableArray<NSDictionary *> *pontos = [NSMutableArray array];
     for (NSMutableDictionary *f in faixas) [pontos addObject:f[@"marca"]];
@@ -2024,13 +2058,15 @@ static void ZPCortarPelaTOC(const ZPGravacao *g, NSArray<NSMutableDictionary *> 
         double posicao = [p[@"posicao"] doubleValue];
         if (![p[@"estado"] isEqualToString:@"playing"] || posicao < 1.0 || ![p[@"pid"] length]) continue;
         if (p[@"demora"] && [p[@"demora"] doubleValue] > kZPDemoraMaxima) continue;
-        long long trama = [p[@"trama"] longLongValue] + llround([[acerto objectForKey:p] doubleValue] * taxa);
+        const long long daPergunta = [p[@"trama"] longLongValue];
+        long long trama = daPergunta + llround([[acerto objectForKey:p] doubleValue] * taxa);
         // A faixa: a última com este pid que já tinha começado.
         for (NSInteger i = (NSInteger)faixas.count - 1; i >= 0; --i) {
             NSDictionary *m = faixas[i][@"marca"];
             if ([m[@"pid"] isEqualToString:p[@"pid"]] && [m[@"trama"] longLongValue] <= trama + llround(taxa)) {
                 [inicios[i] addObject:@(trama - posicao * taxa)];
                 [tramasDosPontos[i] addObject:@(trama)];
+                [semAcerto[i] addObject:@(daPergunta - posicao * taxa)];
                 break;
             }
         }
@@ -2042,19 +2078,35 @@ static void ZPCortarPelaTOC(const ZPGravacao *g, NSArray<NSMutableDictionary *> 
     // contra 0,126 s das vizinhas, mas o atraso veio depois de o Música ler a
     // posição; o acerto pela demora adiantou-a 0,12 s, e «Girl On a Motorbike»
     // passava por interrompida com a posição a 1–6 ms da cadeia de ponta a
-    // ponta e nenhum buraco no som. Esse ponto deita-se fora. O último ponto
-    // da faixa não tem quem o desminta e continua a contar como interrupção.
+    // ponta e nenhum buraco no som. Esse ponto deita-se fora.
+    // Isso não valia ao primeiro ponto da faixa, nem ao último: na «Fria
+    // Claridade» (Maldição, 2026-12-31) a resposta lenta, 0,238 s contra
+    // 0,116 s, foi a primeira, e era o ponto bom a seguir que parecia o salto.
+    // Um buraco de verdade vê-se com o acerto pela demora e sem ele; se sem ele
+    // os dois pontos concordam, o salto é do acerto, e deita-se fora o ponto
+    // que mais se acertou.
     NSMutableArray *inicioDaFaixa = [NSMutableArray array];   // NSNumber, ou NSNull sem pontos
     for (NSUInteger i = 0; i < faixas.count; ++i) {
         NSArray<NSNumber *> *s = inicios[i];
         NSMutableArray<NSNumber *> *bons = [NSMutableArray array];
         NSMutableArray<NSNumber *> *tramasBoas = [NSMutableArray array];
+        NSUInteger ultimo = 0;   // o índice do último ponto bom
         for (NSUInteger k = 0; k < s.count; ++k) {
             if (bons.count) {
                 const double antes = bons.lastObject.doubleValue;
                 const double salto = s[k].doubleValue - antes;
                 if (fabs(salto) > L.desvioDaCadeia * taxa) {
                     if (k + 1 < s.count && fabs(s[k+1].doubleValue - antes) <= L.desvioDaCadeia * taxa) continue;
+                    NSArray<NSNumber *> *cru = semAcerto[i];
+                    if (fabs(cru[k].doubleValue - cru[ultimo].doubleValue) <= L.desvioDaCadeia * taxa) {
+                        if (fabs(s[k].doubleValue - cru[k].doubleValue) >= fabs(antes - cru[ultimo].doubleValue)) continue;
+                        [bons removeLastObject];
+                        [tramasBoas removeLastObject];
+                        [bons addObject:s[k]];
+                        [tramasBoas addObject:tramasDosPontos[i][k]];
+                        ultimo = k;
+                        continue;
+                    }
                     faixas[i][@"interrompida"] = [NSString stringWithFormat:
                         @"interrompida: o Música %@ %.2f s entre os %@ e os %@ do ficheiro (pausa ou encravamento), e a faixa tem um buraco",
                         salto > 0 ? @"parou" : @"saltou", fabs(salto) / taxa,
@@ -2064,6 +2116,7 @@ static void ZPCortarPelaTOC(const ZPGravacao *g, NSArray<NSMutableDictionary *> 
             }
             [bons addObject:s[k]];
             [tramasBoas addObject:tramasDosPontos[i][k]];
+            ultimo = k;
         }
         // As cadeias só vêem os pontos que contam: os de antes da interrupção,
         // sem os que se deitaram fora.
@@ -2405,7 +2458,7 @@ NSString *ZPProcessarGravacaoAgora(NSURL *wav, NSURL *raiz, NSArray<NSURL *> **p
         long long a = [f[@"inicio"] longLongValue], b = [f[@"fim"] longLongValue];
         // As rampas que ficaram como estão não contam para o veredicto, como
         // no vigia da gravação: contam-se à parte, para o relatório.
-        long long fora16 = 0, fora24 = 0, naRampa = 0;
+        long long fora16 = 0, fora24 = 0, naRampa = 0, primeira = -1, ultima = -1;
         float maximo = 0.0f;
         int k = 0;
         for (long long p = a; p < b; p += pedaco) {
@@ -2423,7 +2476,11 @@ NSString *ZPProcessarGravacaoAgora(NSURL *wav, NSURL *raiz, NSArray<NSURL *> **p
                 }
                 if (emRampa) { if (f24) ++naRampa; continue; }
                 if (f16) ++fora16;
-                if (f24) ++fora24;
+                if (f24) {
+                    ++fora24;
+                    if (primeira < 0) primeira = t;
+                    ultima = t;
+                }
             }
         }
         BOOL silencio = maximo * 32768.0f < 0.5f;
@@ -2435,7 +2492,7 @@ NSString *ZPProcessarGravacaoAgora(NSURL *wav, NSURL *raiz, NSArray<NSURL *> **p
         double pico = 0.0;
         NSData *blocos = ZPBlocosDeEnergia(&g, cs, nc, a, b, &pico);
         [f addEntriesFromDictionary:@{ @"fora16": @(fora16), @"fora24": @(fora24), @"naRampa": @(naRampa),
-                                       @"pico": @(pico), @"blocos": blocos }];
+                                       @"foraDesde": @(primeira), @"foraAte": @(ultima), @"pico": @(pico), @"blocos": blocos }];
     };
     for (NSMutableDictionary *f in faixas) if (!f[@"falta"]) medir(f);
 
@@ -2454,7 +2511,7 @@ NSString *ZPProcessarGravacaoAgora(NSURL *wav, NSURL *raiz, NSArray<NSURL *> **p
             if (![f[@"silencio"] boolValue] && [f[@"fora16"] longLongValue] == 0) dezasseis = YES;
         }
         NSString *grupo = ZPOuNada(ZPOuNada(a[@"mb"][@"release-group"])[@"id"]);
-        if (!inteiras.count || !dezasseis) continue;   // sem grupo do MusicBrainz, vai pelas durações
+        if (!inteiras.count || !dezasseis) continue;
         NSMutableArray<NSNumber *> *numeros = [NSMutableArray array], *discos = [NSMutableArray array], *totais = [NSMutableArray array];
         BOOL conhecidas = YES;
         for (NSMutableDictionary *f in inteiras) {
@@ -2484,7 +2541,8 @@ NSString *ZPProcessarGravacaoAgora(NSURL *wav, NSURL *raiz, NSArray<NSURL *> **p
             for (long k = 1; porNumero[@(k)]; ++k) [sectores addObject:porNumero[@(k)]];
             if (sectores.count == porNumero.count) duracoes[d] = sectores;
         }
-        a[@"accuraterip"] = ZPAlinharPeloAccurateRip(&g, cs, nc, inteiras, grupo, numeros, discos, totais, duracoes);
+        a[@"accuraterip"] = ZPAlinharPeloAccurateRip(&g, cs, nc, inteiras, grupo, a[@"catalogo"][@"artistName"] ?: a[@"artista"],
+                                                       ZPSemSufixoDaApple(a[@"catalogo"][@"collectionName"] ?: a[@"nome"]), numeros, discos, totais, duracoes);
         for (NSUInteger i = 0; i < inteiras.count; ++i) {
             if (![antes[i][0] isEqual:inteiras[i][@"inicio"]] || ![antes[i][1] isEqual:inteiras[i][@"fim"]]) medir(inteiras[i]);
         }
@@ -2611,7 +2669,7 @@ NSString *ZPProcessarGravacaoAgora(NSURL *wav, NSURL *raiz, NSArray<NSURL *> **p
                         notaDoRuido, notaDoGanho, notaDaCapa]];
         if (a[@"accuraterip"]) [rel addObject:a[@"accuraterip"]];
 
-        NSUInteger escritas = 0, comRepetidas = 0;
+        NSUInteger escritas = 0, comRepetidas = 0, alteradas = 0;
         for (NSUInteger i = 0; i < todas.count; ++i) {
             NSMutableDictionary *f = todas[i];
             NSDictionary *m = f[@"marca"], *t = f[@"catalogo"], *mt = f[@"mb"];
@@ -2705,6 +2763,17 @@ NSString *ZPProcessarGravacaoAgora(NSURL *wav, NSURL *raiz, NSArray<NSURL *> **p
             if ([f[@"naRampa"] longLongValue] > 0) {
                 grelha = [grelha stringByAppendingFormat:@" (mais %@ numa rampa que ficou como está)", f[@"naRampa"]];
             }
+            // Um troço fora da grelha numa faixa que no resto está nela: outro som
+            // por cima, ou o volume a mudar. No Maldição de 2026-12-31 foi um
+            // telefonema, 6,4 s na «Fado das Tamanquinhas», e o relatório só dava o
+            // número de tramas. Se o troço passa de metade da faixa, é o próprio
+            // master (ou o caminho) que não está na grelha, e regravar não resolve.
+            const long long desde = [f[@"foraDesde"] longLongValue], ate = [f[@"foraAte"] longLongValue];
+            if (![f[@"silencio"] boolValue] && [f[@"fora24"] longLongValue] > 0 && desde >= 0 && 2 * (ate - desde) < fim - ini) {
+                ++alteradas;
+                grelha = [grelha stringByAppendingFormat:@"; ❗ som alterado entre os %@ e os %@ da faixa (outro som por cima, como um telefonema ou um aviso, ou o volume a mudar): convém gravá-la outra vez",
+                          ZPTempo(MAX(desde - ini, 0LL), g.taxa), ZPTempo(ate - ini, g.taxa)];
+            }
             BOOL falhou = NO;
             for (NSArray<NSNumber *> *r in repetidas) {
                 const long long onde = r[0].longLongValue;
@@ -2723,8 +2792,9 @@ NSString *ZPProcessarGravacaoAgora(NSURL *wav, NSURL *raiz, NSArray<NSURL *> **p
         BOOL duracoesDoMusica = NO;
         for (NSMutableDictionary *f in inteiras) if (!f[@"catalogo"] && !f[@"mb"]) duracoesDoMusica = YES;
         if (duracoesDoMusica) [rel addObject:@"Há faixas sem catálogo nem MusicBrainz: cortadas nas marcas do Música (±0,1 s), ou nos silêncios junto a elas. Convém rever essas fronteiras."];
-        [resumos addObject:[NSString stringWithFormat:@"%@ — %@: %lu de %lu faixas, %@%@", artistaDoAlbum, nomeDoAlbum,
+        [resumos addObject:[NSString stringWithFormat:@"%@ — %@: %lu de %lu faixas, %@%@%@", artistaDoAlbum, nomeDoAlbum,
                             (unsigned long)escritas, (unsigned long)todas.count, bits,
+                            alteradas ? [NSString stringWithFormat:@", ❗ %lu com som alterado", (unsigned long)alteradas] : @"",
                             comRepetidas ? [NSString stringWithFormat:@", ❗ %lu com som atrasado no BlackHole", (unsigned long)comRepetidas]
                             : exacto ? @", bit-exacto" : @", não bit-exacto"]];
     }
@@ -3706,14 +3776,19 @@ static void ZPVerificarGravacoes(NSDictionary<NSString *, NSArray<NSMutableDicti
         const NSUInteger pelasDuracoes = [dasDuracoes[@"coincidem"] unsignedIntegerValue];
         if (dasDuracoes && pelasDuracoes == nf) { ficaODasDuracoes(); continue; }
         BOOL ok = YES;
+        BOOL okNome = YES;
+        if (!grupo.length) {
+            NSDictionary<NSString *, NSString *> *e = ZPEtiquetasDoFLAC(fs[0][@"url"]);
+            grupo = ZPGrupoPeloNome(e[@"ALBUMARTIST"] ?: e[@"ARTIST"], e[@"ALBUM"], &okNome);
+        }
         NSArray<NSDictionary *> *tocs = ZPDiscosNoAccurateRip(grupo, disco, total, &ok);
-        if (!basesResponderam) ok = NO;
+        if (!basesResponderam || !okNome) ok = NO;
         if (!ok && pelasDuracoes) { ficaODasDuracoes(); continue; }
         if (ok && !tocs.count && dasDuracoes) { ficaODasDuracoes(); continue; }
         if (!ok) { *respondeu = NO; [linhas addObject:[NSString stringWithFormat:@"%@ (gravação): o MusicBrainz, o AccurateRip ou o CTDB não respondeu.", nome]]; continue; }
         if (!tocs.count) {
             for (NSDictionary *f in fs) [resultado addObject:@{ @"md5": f[@"md5"], @"faixa": f[@"numero"], @"estado": @"sem-disco", @"estadoCTDB": @"sem-disco" }];
-            [linhas addObject:[NSString stringWithFormat:@"%@ (gravação): nem o AccurateRip nem o CTDB têm um CD com estas durações, ou do grupo de edições.", nome]];
+            [linhas addObject:[NSString stringWithFormat:@"%@ (gravação): não encontrei o CD no AccurateRip nem no CTDB, nem pelas durações nem pelos que o MusicBrainz conhece.", nome]];
             continue;
         }
         const NSUInteger nt = tocs.count;
@@ -3955,7 +4030,7 @@ static NSArray<NSDictionary *> *ZPVerificarPasta(NSArray<NSURL *> *flacs, NSArra
                                      : @{ @"md5": f[@"md5"], @"faixa": f[@"numero"], @"estado": @"ilegivel" }];
         }
         [linhas addObject:[NSString stringWithFormat:@"%@: %@.", nome,
-                           leu ? @"nem o AccurateRip nem o CTDB têm um CD com estas durações" : @"um FLAC não se leu inteiro"]];
+                           leu ? @"não encontrei no AccurateRip nem no CTDB um CD com estas durações" : @"um FLAC não se leu inteiro"]];
     }
     ZPVerificarGravacoes(gravacoes, resultado, linhas, respondeu);
     return resultado;

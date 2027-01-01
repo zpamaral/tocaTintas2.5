@@ -18,7 +18,7 @@
 		</dict>
 	</dict>
 	<key>NSAppleEventsUsageDescription</key>
-	<string>This app asks Music for the sample rate of the track it plays, so that recordings are bit-exact, and pauses and restarts it when the rate has to change.</string>
+	<string>This app asks Music for the sample rate of the track it plays, so that recordings are bit-exact, and pauses and restarts it when the rate has to change. It reads the front Safari tab only when you choose to teach it to Joana.</string>
 	<key>NSAppleScriptEnabled</key>
 	<true/>
 	<key>NSAudioCaptureUsageDescription</key>

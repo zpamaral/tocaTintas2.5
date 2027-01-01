@@ -34,6 +34,8 @@
 		1F37C8C52CD5446700346A66 /* cava in Resources */ = {isa = PBXBuildFile; fileRef = 1F37C8C42CD5446700346A66 /* cava */; };
 		1F37C8C82CD5486600346A66 /* config_fifo in Resources */ = {isa = PBXBuildFile; fileRef = 1F37C8C72CD5486600346A66 /* config_fifo */; };
 		1F48F51930E67FC80011D9FA /* libchromaprint.a in Frameworks */ = {isa = PBXBuildFile; fileRef = 1F48F51830E67FC80011D9FA /* libchromaprint.a */; };
+		1F48F52130E6F6090011D9FA /* genio in Resources */ = {isa = PBXBuildFile; fileRef = 1F48F52030E6F6090011D9FA /* genio */; };
+		1F48F52730E7349F0011D9FA /* ZPConversaWindowController.m in Sources */ = {isa = PBXBuildFile; fileRef = 1F48F52630E7349F0011D9FA /* ZPConversaWindowController.m */; };
 		1F616B612C92FBA70002D4EA /* PreferencesWindowController.m in Sources */ = {isa = PBXBuildFile; fileRef = 1F616B602C92FBA70002D4EA /* PreferencesWindowController.m */; };
 		1F651EE82C88B91D00CA223D /* libwavpack.a in Frameworks */ = {isa = PBXBuildFile; fileRef = 1F651EE52C88B91D00CA223D /* libwavpack.a */; };
 		1F651EE92C88B91D00CA223D /* libFLAC.a in Frameworks */ = {isa = PBXBuildFile; fileRef = 1F651EE62C88B91D00CA223D /* libFLAC.a */; };
@@ -158,6 +160,9 @@
 		1F48F51A30E6B9AC0011D9FA /* ZPCelulaDeTexto.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = ZPCelulaDeTexto.h; sourceTree = "<group>"; };
 		1F48F51B30E6B9AC0011D9FA /* ZPChaveDoAlbum.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = ZPChaveDoAlbum.h; sourceTree = "<group>"; };
 		1F48F51C30E6B9AC0011D9FA /* ZPTampaoAtrasado.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = ZPTampaoAtrasado.h; sourceTree = "<group>"; };
+		1F48F52030E6F6090011D9FA /* genio */ = {isa = PBXFileReference; lastKnownFileType = "compiled.mach-o.executable"; path = genio; sourceTree = "<group>"; };
+		1F48F52530E7349F0011D9FA /* ZPConversaWindowController.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = ZPConversaWindowController.h; sourceTree = "<group>"; };
+		1F48F52630E7349F0011D9FA /* ZPConversaWindowController.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = ZPConversaWindowController.m; sourceTree = "<group>"; };
 		1F616B5F2C92FBA70002D4EA /* PreferencesWindowController.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = PreferencesWindowController.h; sourceTree = "<group>"; };
 		1F616B602C92FBA70002D4EA /* PreferencesWindowController.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = PreferencesWindowController.m; sourceTree = "<group>"; };
 		1F651EE52C88B91D00CA223D /* libwavpack.a */ = {isa = PBXFileReference; lastKnownFileType = archive.ar; name = libwavpack.a; path = tocaTintas.xcodeproj/Frameworks/libwavpack.a; sourceTree = "<group>"; };
@@ -308,6 +313,8 @@
 				1F48F51C30E6B9AC0011D9FA /* ZPTampaoAtrasado.h */,
 				1F12F2A82C7C85480064C694 /* ZPPrincipal.h */,
 				1F12F2A92C7C85480064C694 /* ZPPrincipal.m */,
+				1F48F52530E7349F0011D9FA /* ZPConversaWindowController.h */,
+				1F48F52630E7349F0011D9FA /* ZPConversaWindowController.m */,
 				1F94052B30BF3FDC00CB0E7E /* ZPImportarCD.h */,
 				1F94052C30BF3FDC00CB0E7E /* ZPImportarCD.m */,
 				1F94052830B3070800CB0E7E /* ZPContagens.h */,
@@ -399,6 +406,7 @@
 				1FBE937B2D0B130E00E14743 /* placeholder.png */,
 				1F73F9C12CFE0C2D007C70AD /* refresh_icon.png */,
 				1F26DC4130A8AF41008B82F3 /* clap_audio.mlmodelc */,
+				1F48F52030E6F6090011D9FA /* genio */,
 				1F7E10AE30432D7E00C86ED4 /* eq_autoeq.tgz */,
 				1F17F25130C15FC9000C1933 /* fonoteca.py */,
 				1F75D8DF2EE994110005EE27 /* bs2b_bridge */,
@@ -583,6 +591,7 @@
 				1F17F25230C15FC9000C1933 /* fonoteca.py in Resources */,
 				1F94052F30BF404F00CB0E7E /* riporinador in Resources */,
 				1FE1EEA53095D17A000A0DAE /* tocaTintas.help in Resources */,
+				1F48F52130E6F6090011D9FA /* genio in Resources */,
 				1F7E10B030432FCF00C86ED4 /* eq_autoeq.tgz in Resources */,
 				1F26DC4330A8AF41008B82F3 /* vectorizar in Resources */,
 				1F26DC4430A8AF41008B82F3 /* clap_audio.mlmodelc in Resources */,
@@ -686,6 +695,7 @@
 				1F12F2AA2C7C85480064C694 /* ZPPrincipal.m in Sources */,
 				1F12F2B12C7C854C0064C694 /* main.m in Sources */,
 				1F7D75232C963F600046E0AC /* ZPOpusDecoder.m in Sources */,
+				1F48F52730E7349F0011D9FA /* ZPConversaWindowController.m in Sources */,
 				1FBE64BD2CE37FD90092C6FA /* ZPAirPlay.m in Sources */,
 				1F616B612C92FBA70002D4EA /* PreferencesWindowController.m in Sources */,
 				1F94052A30B3070800CB0E7E /* ZPContagens.m in Sources */,
@@ -897,7 +907,7 @@
 				"CODE_SIGN_IDENTITY[sdk=macosx*]" = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
 				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 5.2.0;
+				CURRENT_PROJECT_VERSION = 6.0.0;
 				DEAD_CODE_STRIPPING = YES;
 				DEVELOPMENT_TEAM = FJ238DJ67E;
 				ENABLE_APP_SANDBOX = NO;
@@ -920,7 +930,7 @@
 					"$(PROJECT_DIR)/tocaTintas.xcodeproj/Frameworks",
 				);
 				MACOSX_DEPLOYMENT_TARGET = 27.0;
-				MARKETING_VERSION = 5.2.0;
+				MARKETING_VERSION = 6.0.0;
 				OTHER_CFLAGS = "-Wno-documentation";
 				PRODUCT_BUNDLE_IDENTIFIER = JPSdA.tocaTintas;
 				PRODUCT_NAME = "$(TARGET_NAME)";
@@ -944,7 +954,7 @@
 				"CODE_SIGN_IDENTITY[sdk=macosx*]" = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
 				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 5.2.0;
+				CURRENT_PROJECT_VERSION = 6.0.0;
 				DEAD_CODE_STRIPPING = YES;
 				DEVELOPMENT_TEAM = FJ238DJ67E;
 				ENABLE_APP_SANDBOX = NO;
@@ -971,7 +981,7 @@
 					"$(PROJECT_DIR)/tocaTintas.xcodeproj/Frameworks",
 				);
 				MACOSX_DEPLOYMENT_TARGET = 27.0;
-				MARKETING_VERSION = 5.2.0;
+				MARKETING_VERSION = 6.0.0;
 				OTHER_CFLAGS = "-Wno-documentation";
 				PRODUCT_BUNDLE_IDENTIFIER = JPSdA.tocaTintas;
 				PRODUCT_NAME = "$(TARGET_NAME)";
@@ -991,7 +1001,7 @@
 			buildSettings = {
 				CODE_SIGN_ENTITLEMENTS = ZPQLverwv/ZPQLverwv.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 5.2.0;
+				CURRENT_PROJECT_VERSION = 6.0.0;
 				DEAD_CODE_STRIPPING = YES;
 				ENABLE_APP_SANDBOX = YES;
 				ENABLE_FILE_ACCESS_DOWNLOADS_FOLDER = readonly;
@@ -1013,7 +1023,7 @@
 					"$(PROJECT_DIR)/tocaTintas.xcodeproj/Frameworks",
 				);
 				MACOSX_DEPLOYMENT_TARGET = 27.0;
-				MARKETING_VERSION = 5.2.0;
+				MARKETING_VERSION = 6.0.0;
 				PRODUCT_BUNDLE_IDENTIFIER = JPSdA.tocaTintas.ZPQLverwv;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SKIP_INSTALL = YES;
@@ -1026,7 +1036,7 @@
 			buildSettings = {
 				CODE_SIGN_ENTITLEMENTS = ZPQLverwv/ZPQLverwv.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 5.2.0;
+				CURRENT_PROJECT_VERSION = 6.0.0;
 				DEAD_CODE_STRIPPING = YES;
 				ENABLE_APP_SANDBOX = YES;
 				ENABLE_FILE_ACCESS_DOWNLOADS_FOLDER = readonly;
@@ -1047,7 +1057,7 @@
 					"$(PROJECT_DIR)/tocaTintas.xcodeproj/Frameworks",
 				);
 				MACOSX_DEPLOYMENT_TARGET = 27.0;
-				MARKETING_VERSION = 5.2.0;
+				MARKETING_VERSION = 6.0.0;
 				PRODUCT_BUNDLE_IDENTIFIER = JPSdA.tocaTintas.ZPQLverwv;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SKIP_INSTALL = YES;
@@ -1060,7 +1070,7 @@
 			buildSettings = {
 				CODE_SIGN_ENTITLEMENTS = ZPQLiconwv/ZPQLiconwv.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 5.2.0;
+				CURRENT_PROJECT_VERSION = 6.0.0;
 				DEAD_CODE_STRIPPING = YES;
 				ENABLE_APP_SANDBOX = YES;
 				ENABLE_FILE_ACCESS_DOWNLOADS_FOLDER = readonly;
@@ -1082,7 +1092,7 @@
 					"$(PROJECT_DIR)/tocaTintas.xcodeproj/Frameworks",
 				);
 				MACOSX_DEPLOYMENT_TARGET = 27.0;
-				MARKETING_VERSION = 5.2.0;
+				MARKETING_VERSION = 6.0.0;
 				PRODUCT_BUNDLE_IDENTIFIER = JPSdA.tocaTintas.ZPQLiconwv;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = macosx;
@@ -1100,7 +1110,7 @@
 			buildSettings = {
 				CODE_SIGN_ENTITLEMENTS = ZPQLiconwv/ZPQLiconwv.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 5.2.0;
+				CURRENT_PROJECT_VERSION = 6.0.0;
 				DEAD_CODE_STRIPPING = YES;
 				ENABLE_APP_SANDBOX = YES;
 				ENABLE_FILE_ACCESS_DOWNLOADS_FOLDER = readonly;
@@ -1121,7 +1131,7 @@
 					"$(PROJECT_DIR)/tocaTintas.xcodeproj/Frameworks",
 				);
 				MACOSX_DEPLOYMENT_TARGET = 27.0;
-				MARKETING_VERSION = 5.2.0;
+				MARKETING_VERSION = 6.0.0;
 				PRODUCT_BUNDLE_IDENTIFIER = JPSdA.tocaTintas.ZPQLiconwv;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = macosx;
@@ -1140,7 +1150,7 @@
 				CODE_SIGN_ENTITLEMENTS = ZPSpotLightwv/ZPSpotLightwv.entitlements;
 				"CODE_SIGN_IDENTITY[sdk=macosx*]" = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 5.2.0;
+				CURRENT_PROJECT_VERSION = 6.0.0;
 				DEAD_CODE_STRIPPING = YES;
 				ENABLE_APP_SANDBOX = YES;
 				ENABLE_FILE_ACCESS_DOWNLOADS_FOLDER = readonly;
@@ -1162,7 +1172,7 @@
 					"$(PROJECT_DIR)/tocaTintas.xcodeproj/Frameworks",
 				);
 				MACOSX_DEPLOYMENT_TARGET = 27.0;
-				MARKETING_VERSION = 5.2.0;
+				MARKETING_VERSION = 6.0.0;
 				PRODUCT_BUNDLE_IDENTIFIER = JPSdA.tocaTintas.ZPSpotLightwv;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SKIP_INSTALL = YES;
@@ -1176,7 +1186,7 @@
 				CODE_SIGN_ENTITLEMENTS = ZPSpotLightwv/ZPSpotLightwv.entitlements;
 				"CODE_SIGN_IDENTITY[sdk=macosx*]" = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 5.2.0;
+				CURRENT_PROJECT_VERSION = 6.0.0;
 				DEAD_CODE_STRIPPING = YES;
 				ENABLE_APP_SANDBOX = YES;
 				ENABLE_FILE_ACCESS_DOWNLOADS_FOLDER = readonly;
@@ -1197,7 +1207,7 @@
 					"$(PROJECT_DIR)/tocaTintas.xcodeproj/Frameworks",
 				);
 				MACOSX_DEPLOYMENT_TARGET = 27.0;
-				MARKETING_VERSION = 5.2.0;
+				MARKETING_VERSION = 6.0.0;
 				PRODUCT_BUNDLE_IDENTIFIER = JPSdA.tocaTintas.ZPSpotLightwv;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SKIP_INSTALL = YES;
