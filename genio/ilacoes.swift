@@ -110,14 +110,15 @@ extension Cerebro {
             Ele acabou de te ensinar uma coisa. Diz-lhe o que aprendeste, a que se liga do que já sabias, e o que TU concluis daí. Escreve só três linhas, cada uma com uma frase curta:
             APRENDI: o essencial do que ele te disse, com os nomes, sem o comentar. Começa a meio da frase, para se ler depois de «Aprendi que».
             LIGA: o número da ligação mais inesperada e reveladora das que te dou, uma barra, e a ligação dita por palavras tuas, para se ler depois de «Isto liga com»: começa por uma pessoa, uma canção ou uma coisa que NÃO venha no que ele te acabou de ensinar, e continua com «, que…» ou «, de…». Só o que lá está. Se nenhuma vier a propósito, escreve NADA.
-            SUGERE: uma ilação tua, que não esteja em lado nenhum, tirada de juntares as duas coisas: uma causa, um contraste, um padrão, uma suspeita que se possa confirmar. Concreta, esperta, com uma imagem do dia-a-dia ou uma ponta de malícia, em menos de vinte e cinco palavras e sem palavras de ensaio (estrutura, estrutural, factor, elemento, autoridade, validar, ícone, funciona como). Para se ler depois de «e sugere que».
-            Não inventes nomes, datas nem factos. Nada de elogios, de generalidades («mostra a riqueza do fado»), nem de dizer outra vez o que já está dito. Evita a palavra «tradicional».
+            SUGERE: uma ilação tua, que não esteja em lado nenhum, tirada de juntares as duas coisas: uma causa, um contraste, um padrão, uma suspeita que se possa confirmar. Concreta, esperta, com uma ponta de malícia ou UMA imagem do dia-a-dia, nunca duas, que diga porquê e não só como (o que atrai, o que custa, o que se ganha), em menos de vinte e cinco palavras e sem palavras de ensaio (estrutura, estrutural, factor, elemento, autoridade, validar, ícone, funciona como). Para se ler depois de «e sugere que».
+            Não inventes nomes, datas nem factos. Nada de elogios, de generalidades («mostra a riqueza do fado»), nem de dizer outra vez o que já está dito. Evita a palavra «tradicional», e não fales de moldes, esqueletos, paredes nem obras. A ilação é sobre a música e quem a fez, e nunca sobre o que o ZP prefere.
             Por exemplo, para o jazz:
             APRENDI: «Impressions», do John Coltrane, assenta em dois modos e não numa sequência de acordes.
             LIGA: 2 | «So What», do Miles Davis, que tem a mesma planta de trinta e dois compassos, e em que o Coltrane tocava.
             SUGERE: o Coltrane saiu do sexteto com a planta da casa no bolso, e só lhe mudou a mobília.
             """
-        let pedido = "O que o ZP te ensinou\(sobreQue.isEmpty ? "" : ", sobre \(sobreQue)"): «\(t.prefix(5000))»\n\nO que já sabias:\n\(lista.isEmpty ? "(nada que toque nisto)" : lista)"
+        let (emendas, gastas) = jeito()
+        let pedido = (emendas.isEmpty ? "" : "O ZP já te emendou ilações. Repara no que ele mudou e porquê, para lhe apanhares o jeito; não lhe repitas as palavras nem as imagens, que essas já têm dono:\n\(emendas)\n\n") + "O que o ZP te ensinou\(sobreQue.isEmpty ? "" : ", sobre \(sobreQue)"): «\(t.prefix(5000))»\n\nO que já sabias:\n\(lista.isEmpty ? "(nada que toque nisto)" : lista)"
         paraTreino = (sistema, pedido)
         func peso(_ p: String) -> Double { let v = fala.encefalo!.impressao(de: p, sistema: "Responde apenas com «Sim» ou «Não»."); return v.isFinite ? Double(v) : -9 }
         func limpo(_ x: String) -> String { noPortuguesDoZP(x).trimmingCharacters(in: CharacterSet(charactersIn: " .;,\n")) }
@@ -129,7 +130,7 @@ extension Cerebro {
             guard let c = await fala.responder([pedido], sistema, temperatura: temperatura, maximo: 260, aParte: true) else { continue }
             if prova { aviso("  · " + c.replacingOccurrences(of: "\n", with: " ⁄ ")) }
             func linha(_ k: String) -> String? { c.components(separatedBy: "\n").first { $0.trimmingCharacters(in: .whitespaces).hasPrefix(k + ":") }.map { limpo(String($0.drop { $0 != ":" }.dropFirst())) } }
-            guard let a = linha("APRENDI"), let s = linha("SUGERE"), a.count > 15, s.count > 15 else { continue }
+            guard let a = linha("APRENDI"), let s = linha("SUGERE").map(Self.semRabo), a.count > 15, s.count > 15 else { continue }
             var liga: String?, nota = 0.0
             if let l = linha("LIGA"), let n = l.firstMatch(of: #/^\[?(\d+)\]?\s*\|\s*(.+)$/#), let k = Int(n.1), k >= 1, k <= sabe.count {
                 let x = String(n.2), v = peso("Sabe-se isto: «\(sabe[k - 1])» E isto: «\(t.prefix(1500))» Segundo estas duas notas, e só elas, está certo dizer: «\(x)»?")
@@ -147,6 +148,13 @@ extension Cerebro {
             let ps = Set(palavras(s).split(separator: " ").map(String.init).filter { $0.count > 4 }), pa = Set(palavras(a + " " + (liga ?? "")).split(separator: " ").map(String.init))
             if !ps.isEmpty { nota -= 2 * Double(ps.intersection(pa).count) / Double(ps.count) }   // repetir não é concluir
             if s.range(of: Self.feitas + "|riqueza|versatil|intemporal|essência|profund|importância|autêntic|diversidade|complexidade|evolu|estrutura|fa(c)?tor\\b|elemento|autoridade|valida|ícone|icónic|funciona como|transição|neutr", options: [.regularExpression, .caseInsensitive]) != nil { nota -= 2 }
+            // Nem papagaio dele, nem disco riscado: as imagens usadas há pouco custam caro.
+            let repetidas = raizes(s).subtracting(raizes(contexto)).intersection(gastas)
+            nota -= 1.2 * Double(min(repetidas.count, 4))
+            if prova, !repetidas.isEmpty { aviso("    gastas: \(repetidas.sorted().joined(separator: ", "))") }
+            // A ilação é sobre a música, e não sobre o gosto dele; e de obras está ela servida.
+            if s.range(of: "\\bZP\\b", options: .regularExpression) != nil { nota -= 4 }
+            if s.range(of: "\\b(molde|esqueleto|gesso|cimento|tijolo|alicerce|parede|construção)", options: [.regularExpression, .caseInsensitive]) != nil { nota -= 2.5 }
             if s.count > 190 { nota -= 1 }
             nota -= 1.5 * Double(s.range(of: Self.porAi, options: [.regularExpression, .caseInsensitive]) != nil ? 1 : 0)
             func desce(_ x: String) -> String {   // «que A melodia» → «que a melodia»
@@ -158,6 +166,31 @@ extension Cerebro {
             if nota > melhor?.0 ?? -9 { melhor = (nota, dito) }
         }
         return melhor?.1
+    }
+    // As emendas dele às ilações dela, e as palavras das últimas ilações, de um e de outro.
+    func jeito() -> (emendas: String, gastas: Set<String>) {
+        func ilacao(_ t: String) -> String? { t.range(of: "sugere que ").map { String(t[$0.upperBound...]) } }
+        var l: [String] = [], g = Set<String>()
+        memoria.faz("SELECT resposta, preferida FROM treino WHERE boa = 0 AND preferida IS NOT NULL ORDER BY id DESC LIMIT 12") {
+            guard let a = ilacao(texto($0, 0)), let b = ilacao(texto($0, 1)), a != b else { return }
+            if l.count < 3 { l.append("- Escreveste: «\(a)» Ele pôs: «\(b)»") }
+            g.formUnion(self.raizes(a)); g.formUnion(self.raizes(b))
+        }
+        memoria.faz("SELECT texto FROM conversa WHERE quem = 'joana' AND texto LIKE '%sugere que %' ORDER BY id DESC LIMIT 12") { if let i = ilacao(texto($0, 0)) { g.formUnion(self.raizes(i)) } }
+        return (l.joined(separator: "\n"), g)
+    }
+    // «Vestir», «veste» e «vestido» contam como a mesma.
+    func raizes(_ t: String) -> Set<String> {
+        let vulgares: Set<String> = ["quand", "apena", "sempr", "porqu", "melod", "music", "canta", "fados", "poeta", "letra", "mesma", "mesmo", "outra", "outro", "sobre", "entre", "aquel", "propr", "ainda", "tambe"]
+        return Set(palavras(t).split(separator: " ").filter { $0.count > 4 }.map { String($0.prefix(5)) }).subtracting(vulgares)
+    }
+    // A segunda comparação, pendurada no fim, quase sempre contradiz a primeira («como quem
+    // muda o menu num restaurante fixo», em cima de um esqueleto). O modelo não dá por isso:
+    // perguntado, achou-a tão certa como as boas (2027-01-01). Corta-se, se o resto se aguentar.
+    static func semRabo(_ s: String) -> String {
+        guard let r = s.range(of: ",? (tal )?como (quem|se|um|uma|uns|umas) [^,]*$", options: .regularExpression) else { return s }
+        let cabeca = String(s[..<r.lowerBound])
+        return cabeca.count >= 75 ? cabeca : s
     }
     // Gente ou números que ninguém lhe disse.
     static func nova(_ dito: String, _ sabido: String) -> String? {
