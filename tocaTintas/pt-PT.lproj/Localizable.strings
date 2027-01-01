@@ -309,6 +309,7 @@
 "genius_understood" = "O que a Joana percebeu";
 "genius_keep" = "Guardar";
 "genius_discard" = "Deitar fora";
+"genius_prose" = "Ler antes o texto…";
 "genius_not_kept" = "Não foi possível guardar a lição.";
 "genius_denied" = "Falta a licença: Definições do Sistema ▸ Privacidade e Segurança ▸ Automatização ▸ tocaTintas ▸ Safari.";
 "genius_menu" = "Génio";

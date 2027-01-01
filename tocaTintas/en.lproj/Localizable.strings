@@ -309,6 +309,7 @@
 "genius_understood" = "What Joana understood";
 "genius_keep" = "Keep";
 "genius_discard" = "Discard";
+"genius_prose" = "Read the text instead…";
 "genius_not_kept" = "The lesson could not be saved.";
 "genius_denied" = "Permission is missing: System Settings ▸ Privacy & Security ▸ Automation ▸ tocaTintas ▸ Safari.";
 "genius_menu" = "Genie";

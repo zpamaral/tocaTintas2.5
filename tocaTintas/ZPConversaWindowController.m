@@ -455,6 +455,32 @@ static const NSTimeInterval kZPPaciencia = 10 * 60;   // sem conversa, o modelo 
     return [t stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
 }
 
+// Da página, só a prosa: as linhas compridas, e as curtas que lhes servem de
+// título (coladas por cima de uma comprida). Os menus são linhas curtas umas a
+// seguir às outras. Se não sobrar nada, vai tudo: quem revê corta.
++ (NSString *)prosaDaPagina:(NSString *)pagina {
+    NSMutableArray<NSString *> *linhas = [NSMutableArray array];
+    for (NSString *l in [pagina componentsSeparatedByCharactersInSet:NSCharacterSet.newlineCharacterSet]) {
+        NSString *x = [[l stringByReplacingOccurrencesOfString:@"[\\s\u00a0]+" withString:@" " options:NSRegularExpressionSearch range:NSMakeRange(0, l.length)]
+                       stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
+        if (x.length) [linhas addObject:x];
+    }
+    BOOL (^prosa)(NSString *) = ^BOOL(NSString *l) {
+        return l.length >= 120 || (l.length >= 50 && [l rangeOfString:@"[.!?…:;”»\")]$" options:NSRegularExpressionSearch].location != NSNotFound);
+    };
+    NSMutableArray<NSString *> *ficam = [NSMutableArray array];
+    for (NSUInteger i = 0; i < linhas.count; i++) {
+        if (prosa(linhas[i]) || (i + 1 < linhas.count && prosa(linhas[i + 1]))) [ficam addObject:linhas[i]];
+    }
+    NSString *t = [ficam componentsJoinedByString:@"\n\n"];
+    return t.length >= 200 ? t : [linhas componentsJoinedByString:@"\n"];
+}
+
+- (void)reverPagina:(NSString *)texto titulo:(NSString *)titulo {
+    if (self.window.attachedSheet) { NSBeep(); return; }   // há outra revisão aberta
+    [self rever:[ZPConversaWindowController prosaDaPagina:texto] sobre:[titulo componentsSeparatedByString:@" | "].firstObject ?: @"" numero:nil];
+}
+
 - (void)trazerDoGoogle:(id)sender {
     NSInteger erro = 0;
     NSArray<NSString *> *aba = self.lerSafari ? self.lerSafari(&erro) : nil;

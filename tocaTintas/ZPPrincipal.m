@@ -6752,13 +6752,17 @@ static NSArray<NSString *> *ZPAbaDoSafari(NSInteger *erroDado) {
             NSData *dados = [NSData dataWithContentsOfFile:saida];
             NSDictionary *licao = dados ? [NSJSONSerialization JSONObjectWithData:dados options:0 error:NULL] : nil;
             if (acabou.terminationReason == NSTaskTerminationReasonUncaughtSignal) return;   // interrompida por uma gravação
+            if (acabou.terminationStatus == 3 && !forte.isRecording) {   // sem discos, é prosa: uma vida, a história de um fado
+                [forte lerOTextoDaPagina:aba];
+                return;
+            }
             if (acabou.terminationStatus != 0 || !licao) {
                 [forte avisarDaEstacao:NSLocalizedString(@"genius_not_learnt", @"A Joana não aprendeu nada com esta página.")
                               pormenor:acabou.terminationStatus == 4 ? NSLocalizedString(@"genius_no_model", @"A Apple Intelligence não está disponível neste Mac.")
                                                                      : NSLocalizedString(@"genius_no_records", @"Não encontrou discos nesta página.")];
                 return;
             }
-            [forte confirmarLicao:licao ficheiro:saida];
+            [forte confirmarLicao:licao ficheiro:saida pagina:aba];
         });
     };
     NSError *erro = nil;
@@ -6766,7 +6770,13 @@ static NSArray<NSString *> *ZPAbaDoSafari(NSInteger *erroDado) {
     self.licaoTask = task;
 }
 
-- (void)confirmarLicao:(NSDictionary *)licao ficheiro:(NSString *)ficheiro {
+// O texto da página na folha de revisão da conversa: nada fica sem passar por ela.
+- (void)lerOTextoDaPagina:(NSArray<NSString *> *)aba {
+    [self falarComAJoana:nil];
+    [self.conversa reverPagina:aba[2] titulo:aba[1]];
+}
+
+- (void)confirmarLicao:(NSDictionary *)licao ficheiro:(NSString *)ficheiro pagina:(NSArray<NSString *> *)aba {
     NSMutableArray<NSString *> *linhas = [NSMutableArray array];
     for (NSDictionary *d in licao[@"discos"]) {
         [linhas addObject:[NSString stringWithFormat:@"%@%@ — %@%@", d[@"lugar"] ? [NSString stringWithFormat:@"%@. ", d[@"lugar"]] : @"", d[@"artista"], d[@"album"],
@@ -6784,6 +6794,7 @@ static NSArray<NSString *> *ZPAbaDoSafari(NSInteger *erroDado) {
     alerta.accessoryView = rolo;
     [alerta addButtonWithTitle:NSLocalizedString(@"genius_keep", @"Guardar")];
     [alerta addButtonWithTitle:NSLocalizedString(@"genius_discard", @"Deitar fora")];
+    [alerta addButtonWithTitle:NSLocalizedString(@"genius_prose", @"Ler antes o texto…")];   // uma biografia que cita um disco ou dois
     [self dizer:licao[@"percebi"]];
     __weak typeof(self) fraco = self;
     [alerta beginSheetModalForWindow:self.view.window completionHandler:^(NSModalResponse resposta) {
@@ -6801,6 +6812,7 @@ static NSArray<NSString *> *ZPAbaDoSafari(NSInteger *erroDado) {
             }
         }
         [fm removeItemAtPath:ficheiro error:NULL];
+        if (resposta == NSAlertThirdButtonReturn && !fraco.isRecording) [fraco lerOTextoDaPagina:aba];
     }];
 }
 

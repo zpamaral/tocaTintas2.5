@@ -317,6 +317,7 @@
 "genius_understood" = "Что поняла Жуана";
 "genius_keep" = "Сохранить";
 "genius_discard" = "Отбросить";
+"genius_prose" = "Прочитать сам текст…";
 "genius_not_kept" = "Не удалось сохранить урок.";
 "genius_denied" = "Нет разрешения: Системные настройки ▸ Конфиденциальность и безопасность ▸ Автоматизация ▸ tocaTintas ▸ Safari.";
 "genius_menu" = "Джинн";

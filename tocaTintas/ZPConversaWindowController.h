@@ -44,6 +44,7 @@ NS_ASSUME_NONNULL_BEGIN
 // A aba à frente no Safari: @[endereço, título, texto]; nil se não deu. erro = −1743 quando falta a licença.
 @property (nonatomic, copy, nullable) NSArray<NSString *> *_Nullable (^lerSafari)(NSInteger *erro);
 
+- (void)reverPagina:(NSString *)texto titulo:(NSString *)titulo;   // a prosa de uma página, na folha de revisão
 - (void)verSeHaPergunta;   // a Joana reparou em qualquer coisa: se a janela estiver à vista, pergunta já
 - (void)calar;   // vai gravar-se: o processo acaba já
 

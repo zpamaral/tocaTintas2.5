@@ -97,7 +97,7 @@ func chaveDoTitulo(_ t: String) -> String {
 }
 
 let args = CommandLine.arguments
-guard args.count >= 3, ["curar", "provar", "aprender", "comparar", "retrato", "estudar", "conversar", "lembrar", "reparar"].contains(args[1]) else {
+guard args.count >= 3, ["curar", "provar", "aprender", "comparar", "retrato", "estudar", "conversar", "lembrar", "reparar", "estante"].contains(args[1]) else {
     aviso("uso: genio curar PASTA LISTA.txt [--fixa] [--medir]\n     genio provar PASTA\n     genio aprender TEXTO --saida LICAO.json [--origem ENDEREÇO]\n     genio comparar PASTA [--titulo T] [--artista A]\n     genio retrato PASTA --genero G | --artista A | --lista L\n     genio estudar PASTA [--minutos N] [--provar]\n     genio conversar PASTA   (JSON, uma linha de cada vez)\n     genio lembrar PASTA FACTOS.json"); exit(2)
 }
 func opcaoDeTexto(_ n: String) -> String? { args.firstIndex(of: n).flatMap { $0 + 1 < args.count ? args[$0 + 1] : nil } }
@@ -1037,11 +1037,15 @@ if args[1] == "curar" {
 
 // MARK: - O cérebro (cerebro.swift)
 
-if ["estudar", "conversar", "lembrar", "reparar"].contains(args[1]) {
+if ["estudar", "conversar", "lembrar", "reparar", "estante"].contains(args[1]) {
     guard let c = Cerebro(pesado: !["lembrar", "reparar"].contains(args[1]) && !mudo) else { aviso("genio: não abri a memória"); exit(1) }
     let fim: Int32
     switch args[1] {
     case "estudar": fim = await c.estudar(minutos: Double(opcao("--minutos", 10)), provar: args.contains("--provar"))
+    case "estante":   // lê o que houver de novo e diz o que lá está; com --provar N, vê se o torna a encontrar
+        for x in c.lerTextos() { print(x) }
+        if args.contains("--provar") { fim = await c.provarEstante(opcao("--provar", 10), opcaoDeTexto("--livro") ?? "", opcaoDeTexto("--perguntas")) }
+        else { await c.lerLivros(limite: Date() + 60); c.relatar(); print((try? String(contentsOf: relatoDaEstante, encoding: .utf8)) ?? ""); fim = 0 }
     case "reparar":   // o que o ZP tirou de uma estação: {semente, ficaram, sairam}
         if args.count > 3, let l = lerJSON(URL(filePath: args[3]), Cerebro.Limpeza.self) { if let p = c.reparar(l) { print(p) }; fim = 0 } else { fim = 2 }
     case "lembrar": fim = args.count > 3 ? c.lembrar(args[3]) : 2

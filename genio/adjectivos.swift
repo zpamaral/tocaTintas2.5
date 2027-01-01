@@ -71,6 +71,7 @@ extension Cerebro {
                 let coisa = ["cantar": "canto", "canta": "canto", "cantou": "canto", "fadistas": "pessoa", "cantores": "pessoa", "som": "gravação", "fadista": "pessoa", "cantor": "pessoa", "interpretação": "canto"][c[1].lowercased()] ?? c[1].lowercased()
                 guard !c[0].contains(" "), c[0].count > 3 else { continue }
                 let z = Self.raiz(c[0]), quem = palavras(c[2])
+                if quem.split(separator: " ").contains(where: { Self.raiz(String($0)) == z }) { continue }   // da Severa não ser severa não se tira adjectivo nenhum
                 guard daFrase.contains(z), !Self.semFicha.contains(z), !quem.isEmpty, quem.split(separator: " ").allSatisfy({ dita.contains(" \($0) ") }) else { continue }
 // «castiços» guarda-se «castiço», e cada fadista tem o seu uso.
                 let palavra = c[0].lowercased().hasSuffix("s") && c[0].count > 5 && !c[0].lowercased().hasSuffix("es") ? String(c[0].lowercased().dropLast()) : c[0].lowercased()
@@ -241,6 +242,9 @@ extension Cerebro {
             var m = lugaresComuns(t, frase: frase, sabido: sabido)
             for f in bordoes(t, frase: frase, notas: notas) where !m.contains(f) { m.append(f) }
             for f in Self.frases(t) where !m.contains(f) && adjectivoAbusado(f, sabido: sabido) != nil { m.append(f) }
+            // A resposta a uma pergunta directa é muitas vezes previsível, e está certa:
+            // cortava-se «no soneto de Camões, fado significa destino» (2027-01-01).
+            if frase.contains("?"), frase.range(of: "\\b(quem|quando|onde|porque|porquê|por que|qual|quais|quantos|quantas|o que é|quer dizer|significa)\\b", options: [.regularExpression, .caseInsensitive]) != nil, let f = Self.frases(t).first { m.removeAll { $0 == f } }
             return m
         }
         func sem(_ t: String, _ m: [String]) -> String { Self.frases(t).filter { !m.contains($0) }.joined(separator: " ") }

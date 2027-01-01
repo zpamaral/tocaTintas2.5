@@ -12,6 +12,6 @@ for m in ZPEncefalo ZPOuvido; do
     env -u SDKROOT xcrun clang -c -fobjc-arc -O3 -Wall -mmacosx-version-min=27.0 -o "$T/$m.o" $m.m || exit 1
 done
 env -u SDKROOT xcrun swiftc -O -swift-version 5 -target arm64-apple-macos27.0 -import-objc-header genio.h -Xcc -I/usr/local/include -o ../Resources/genio \
-    "$T/main.swift" cerebro.swift livros.swift letras.swift adjectivos.swift ilacoes.swift estacoes.swift "$T/ZPEncefalo.o" "$T/ZPOuvido.o" \
+    "$T/main.swift" cerebro.swift livros.swift letras.swift adjectivos.swift ilacoes.swift estacoes.swift corpus.swift "$T/ZPEncefalo.o" "$T/ZPOuvido.o" \
     $F/libchromaprint.a $F/libllama.a $F/libggml.a $F/libggml-metal.a $F/libggml-blas.a $F/libggml-cpu.a $F/libggml-base.a $F/libvendor-hash.a \
     -L"$(env -u SDKROOT xcrun --show-sdk-path)/usr/lib" -lc++ -framework Metal -framework MetalKit -framework Accelerate && echo "feito: $(cd ../Resources && pwd)/genio"
