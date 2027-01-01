@@ -891,8 +891,8 @@ func noPortuguesDoZP(_ t: String) -> String {
         if let p = proximaPergunta() { manda(["pergunta": p]) }
         manda(porRever())
         // O que ele pôs na estante desde a última vez.
-        let novos = lerTextos()
-        if !novos.isEmpty { manda(["fim": enumerar(novos).prefix(1).uppercased() + enumerar(novos).dropFirst() + "."]) }
+        let novas = await novidadesDaEstante()
+        if !novas.isEmpty { manda(["fim": novas]) }
         // Se a conversa é de há pouco, continua de onde ia.
         var antes: [String] = []
         memoria.faz("SELECT texto FROM (SELECT id, texto FROM conversa WHERE quando > ? ORDER BY id DESC LIMIT 8) ORDER BY id", [iso.string(from: Date().addingTimeInterval(-3 * 3600))]) { antes.append(Self.semBordao(Self.resumo(texto($0, 0)))) }
@@ -932,9 +932,10 @@ func noPortuguesDoZP(_ t: String) -> String {
                 manda(porRever())
             } else if let f = (d["fala"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !f.isEmpty {
                 paraTreino = nil
+                let novas = await novidadesDaEstante()   // posto com a conversa aberta
                 var r = await dizer(f, antes: antes, tocar: (d["aTocar"] as? String).flatMap(daLinha), pergunta: d["pergunta"] as? Int)
                 guardarExemplo(f, &r)
-                manda(r)
+                manda(novas.isEmpty ? r : r.merging(["fim": novas + " " + (r["fim"] as? String ?? "")]) { _, n in n })
                 if r["aprendeu"] as? Bool == true {   // já ele tem a resposta
                     await digerirAdjectivos()
                     manda(porRever())

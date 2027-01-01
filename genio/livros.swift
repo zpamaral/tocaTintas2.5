@@ -99,10 +99,10 @@ extension Cerebro {
     }
 
     // Continua de onde ia: um livro só de imagens leva minutos.
-    func lerLivros(limite: Date) async {
+    @discardableResult func lerLivros(limite: Date, ate maximo: Int = .max) async -> [String] {
         abrirEstante()
         let pdfs = daEstante(["pdf"])
-        var mudou = false
+        var mudou = false, dito: [String] = []
         // O que se tirou da estante deixa de contar.
         var arrumados: [String] = []
         memoria.faz("SELECT ficheiro FROM livros") { arrumados.append(texto($0, 0)) }
@@ -112,6 +112,7 @@ extension Cerebro {
         for (f, u) in pdfs {
             guard let d = PDFDocument(url: u), !d.isLocked else { aviso("livros: não abri \(u.lastPathComponent)"); continue }
             let t = Self.titulo(d, u)
+            if d.pageCount > maximo { continue }   // os grandes ficam para o estudo
             memoria.faz("INSERT OR IGNORE INTO livros (ficheiro, titulo, paginas) VALUES (?,?,?)", [f, t, d.pageCount])
             var lidas = 0
             memoria.faz("SELECT lidas FROM livros WHERE ficheiro = ?", [f]) { lidas = Int(sqlite3_column_int($0, 0)) }
@@ -138,9 +139,10 @@ extension Cerebro {
                 memoria.faz("COMMIT")
                 lidas = ate
             }
-            if lidas > de { mudou = true; print(String(format: "livros: «%@», páginas %d a %d de %d, em %.0f s", t, de + 1, lidas, d.pageCount, Date().timeIntervalSince(t0))) }
+            if lidas > de { mudou = true; dito.append("li \(lidas == d.pageCount ? "" : "parte de ")«\(t)», \(lidas == 1 ? "uma página" : "\(lidas) páginas")"); print(String(format: "livros: «%@», páginas %d a %d de %d, em %.0f s", t, de + 1, lidas, d.pageCount, Date().timeIntervalSince(t0))) }
         }
         if mudou || !FileManager.default.fileExists(atPath: relatoDaEstante.path) { relatar() }
+        return dito
     }
     // O título e o autor que o PDF traz, sem os restos de quem o fez.
     nonisolated static func titulo(_ d: PDFDocument, _ u: URL) -> String {

@@ -103,6 +103,12 @@ extension Cerebro {
         return dito
     }
 
+    // O que ele pôs na estante desde há pouco, para a conversa: os textos todos e os PDF curtos.
+    func novidadesDaEstante() async -> String {
+        let novas = lerTextos() + (await lerLivros(limite: Date() + 8, ate: 60))
+        return novas.isEmpty ? "" : enumerar(novas).prefix(1).uppercased() + enumerar(novas).dropFirst() + "."
+    }
+
     // Um texto que não é sobre uma canção fica à vista na estante, onde se emenda e de onde se tira.
     func porNaEstante(_ t: String, _ titulo_: String) -> Int {
         abrirEstante(); colunaDaMarca()
