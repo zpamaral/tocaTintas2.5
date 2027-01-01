@@ -195,6 +195,30 @@ extension Cerebro {
     // lugares-comuns, oito em dez acima de −4,0. Os outros dois apanha-os a lista.
     static let kPrevisivel = -4.05
     static let feitas = "\\b(aquel[ea] (sabor|tom|alma|sentimento|toque)|com (muita |toda a )?alma|tem alma|dá-lhe (a )?(alma|vida)|alma do fado|fascinante|melancolia intrínseca|sentimento puro|vem de dentro|como se o bairro|conversa de rua|desabafo sincero|não deixa ninguém indiferente|carga (dramática|emocional))\\b"
+    // O bordão: o que ela já disse noutras respostas, e volta a dizer porque se lê a
+    // si própria na conversa («não é uma melodia que já ande por aí», 2027-01-01).
+    // Seis palavras seguidas, das que o ZP não disse nem vêm nas notas; classificar
+    // («é um fado-canção de revista») diz-se as vezes que for preciso.
+    func peugadas(_ t: String) -> Set<String> {
+        let w = palavras(t).split(separator: " ").map(String.init); guard w.count >= 6 else { return [] }
+        return Set((0...(w.count - 6)).map { w[$0..<($0 + 6)].joined(separator: " ") }.filter { !$0.contains("fado cancao") })
+    }
+    // O que ela disse antes vai com a conversa para os modelos: vai sem o bordão.
+    static func semBordao(_ t: String) -> String {
+        t.replacingOccurrences(of: "[,;]?\\s*(e |mas |que )?[^.,;]*" + porAi, with: "", options: [.regularExpression, .caseInsensitive])
+    }
+    static let porAi = "\\band(a|e|am|em|ava|avam|asse|ar) por a[íi]\\b"
+    func bordoes(_ dito: String, frase: String, notas: String) -> [String] {
+        var antigas = Set<String>()
+        memoria.faz("SELECT texto FROM conversa WHERE quem = 'joana' ORDER BY id DESC LIMIT 60") { antigas.formUnion(self.peugadas(texto($0, 0))) }
+        antigas.subtract(peugadas(frase)); antigas.subtract(peugadas(notas))
+        return Self.frases(dito).filter { f in
+            if f.range(of: Self.porAi, options: [.regularExpression, .caseInsensitive]) != nil { return true }
+            // Confessar que não se sabe diz-se sempre da mesma maneira.
+            if f.range(of: "\\bnão (o |a |te |lhe )?(sei|ouvi|conheço|encontro|tenho)\\b", options: [.regularExpression, .caseInsensitive]) != nil { return false }
+            return !peugadas(f).isDisjoint(with: antigas)
+        }
+    }
     func lugaresComuns(_ dito: String, frase: String, sabido: String) -> [String] {
         guard let l = fala.lingua else { return [] }
         let perguntado = palavras(frase), sabe = " " + palavras(sabido) + " "
@@ -212,9 +236,10 @@ extension Cerebro {
     }
     // O límbico quer dizer; isto trava. Primeiro manda-se dizer de outra maneira,
     // e só depois se corta. Calar-se é melhor do que um lugar-comum.
-    func travar(_ dita: String, ideia: String, frase: String, sabido: String, outra: (String) -> String?) -> String {
+    func travar(_ dita: String, ideia: String, frase: String, sabido: String, notas: String, outra: (String) -> String?) -> String {
         func maus(_ t: String) -> [String] {
             var m = lugaresComuns(t, frase: frase, sabido: sabido)
+            for f in bordoes(t, frase: frase, notas: notas) where !m.contains(f) { m.append(f) }
             for f in Self.frases(t) where !m.contains(f) && adjectivoAbusado(f, sabido: sabido) != nil { m.append(f) }
             return m
         }

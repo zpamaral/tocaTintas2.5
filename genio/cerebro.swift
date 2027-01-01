@@ -626,7 +626,9 @@ func noPortuguesDoZP(_ t: String) -> String {
         guardarLeitura(t, sobre)
         if sobre.contains("«") { fio = sobre }
         let pedido = "«\(t.prefix(6000))»\n\n[Este texto\(sobre.isEmpty ? "" : ", sobre \(sobre),") foi revisto pelo ZP e já o guardaste. Diz-lhe em uma ou duas frases, por palavras tuas, o que aprendeste com ele. Não o elogies nem lhe faças perguntas.]"
-        return ["aprendeu": true, "fim": noPortuguesDoZP(await fala.responder(antes + [pedido], Self.quemE) ?? "Já o guardei.")]
+        let dito = noPortuguesDoZP(await fala.responder(antes + [pedido], Self.quemE) ?? "Já o guardei.")
+        let maus = bordoes(dito, frase: t, notas: ""), fica = Self.frases(dito).filter { !maus.contains($0) }.joined(separator: " ")
+        return ["aprendeu": true, "fim": fica.isEmpty ? "Já o guardei." : fica]
     }
     static func resumo(_ t: String) -> String { t.count > kComprido ? "(Mostrei-te um texto: «\(t.prefix(160))…»)" : t }
     static let queixas = "\\b((eu )?(já )?(to |te |t[oa]s? )(ensinei|disse|expliquei|mostrei|respondi)|(ensinei|disse|expliquei|mostrei)-(te|to|ta|tos|tas)|acabei de (to |te )?(dizer|ensinar)|já (to |te )(disse|ensinei)|não (me )?respondeste|não foi isso que|estás a confundir|enganaste-te|já te esqueceste)"
@@ -695,7 +697,7 @@ func noPortuguesDoZP(_ t: String) -> String {
             let dita = noPortuguesDoZP(fala.articular(r, frase: frase, notas: factos, lido: lido, antes: antes))
             let pensado = r, serve = { (t: String) in t.range(of: cerimonia, options: .regularExpression) == nil && self.duvidosas(t, contexto + " " + pensado).isEmpty }
             if serve(dita) { r = dita }
-            r = travar(r, ideia: pensado, frase: frase, sabido: contexto) { mau in
+            r = travar(r, ideia: pensado, frase: frase, sabido: contexto, notas: notas) { mau in
                 let n = noPortuguesDoZP(self.fala.articular(pensado, frase: frase, notas: factos, lido: lido, antes: antes, sem: mau))
                 return n != pensado && serve(n) ? n : nil
             }
@@ -721,7 +723,7 @@ func noPortuguesDoZP(_ t: String) -> String {
         manda(porRever())
         // Se a conversa é de há pouco, continua de onde ia.
         var antes: [String] = []
-        memoria.faz("SELECT texto FROM (SELECT id, texto FROM conversa WHERE quando > ? ORDER BY id DESC LIMIT 8) ORDER BY id", [iso.string(from: Date().addingTimeInterval(-3 * 3600))]) { antes.append(Self.resumo(texto($0, 0))) }
+        memoria.faz("SELECT texto FROM (SELECT id, texto FROM conversa WHERE quando > ? ORDER BY id DESC LIMIT 8) ORDER BY id", [iso.string(from: Date().addingTimeInterval(-3 * 3600))]) { antes.append(Self.semBordao(Self.resumo(texto($0, 0)))) }
         _ = fala.lingua   // abre-se já, enquanto ele escreve: são uns segundos
         while let l = readLine() {
             guard let d = (try? JSONSerialization.jsonObject(with: Data(l.utf8))) as? [String: Any] else { continue }
