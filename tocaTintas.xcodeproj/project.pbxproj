@@ -36,6 +36,8 @@
 		1F48F51930E67FC80011D9FA /* libchromaprint.a in Frameworks */ = {isa = PBXBuildFile; fileRef = 1F48F51830E67FC80011D9FA /* libchromaprint.a */; };
 		1F48F52130E6F6090011D9FA /* genio in Resources */ = {isa = PBXBuildFile; fileRef = 1F48F52030E6F6090011D9FA /* genio */; };
 		1F48F52730E7349F0011D9FA /* ZPConversaWindowController.m in Sources */ = {isa = PBXBuildFile; fileRef = 1F48F52630E7349F0011D9FA /* ZPConversaWindowController.m */; };
+		1F48F52C30E83C3A0011D9FA /* ZPJoana.m in Sources */ = {isa = PBXBuildFile; fileRef = 1F48F52930E83C3A0011D9FA /* ZPJoana.m */; };
+		1F48F52D30E83C3A0011D9FA /* ZPPerguntasWindowController.m in Sources */ = {isa = PBXBuildFile; fileRef = 1F48F52B30E83C3A0011D9FA /* ZPPerguntasWindowController.m */; };
 		1F616B612C92FBA70002D4EA /* PreferencesWindowController.m in Sources */ = {isa = PBXBuildFile; fileRef = 1F616B602C92FBA70002D4EA /* PreferencesWindowController.m */; };
 		1F651EE82C88B91D00CA223D /* libwavpack.a in Frameworks */ = {isa = PBXBuildFile; fileRef = 1F651EE52C88B91D00CA223D /* libwavpack.a */; };
 		1F651EE92C88B91D00CA223D /* libFLAC.a in Frameworks */ = {isa = PBXBuildFile; fileRef = 1F651EE62C88B91D00CA223D /* libFLAC.a */; };
@@ -163,6 +165,10 @@
 		1F48F52030E6F6090011D9FA /* genio */ = {isa = PBXFileReference; lastKnownFileType = "compiled.mach-o.executable"; path = genio; sourceTree = "<group>"; };
 		1F48F52530E7349F0011D9FA /* ZPConversaWindowController.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = ZPConversaWindowController.h; sourceTree = "<group>"; };
 		1F48F52630E7349F0011D9FA /* ZPConversaWindowController.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = ZPConversaWindowController.m; sourceTree = "<group>"; };
+		1F48F52830E83C3A0011D9FA /* ZPJoana.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = ZPJoana.h; sourceTree = "<group>"; };
+		1F48F52930E83C3A0011D9FA /* ZPJoana.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = ZPJoana.m; sourceTree = "<group>"; };
+		1F48F52A30E83C3A0011D9FA /* ZPPerguntasWindowController.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = ZPPerguntasWindowController.h; sourceTree = "<group>"; };
+		1F48F52B30E83C3A0011D9FA /* ZPPerguntasWindowController.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = ZPPerguntasWindowController.m; sourceTree = "<group>"; };
 		1F616B5F2C92FBA70002D4EA /* PreferencesWindowController.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = PreferencesWindowController.h; sourceTree = "<group>"; };
 		1F616B602C92FBA70002D4EA /* PreferencesWindowController.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = PreferencesWindowController.m; sourceTree = "<group>"; };
 		1F651EE52C88B91D00CA223D /* libwavpack.a */ = {isa = PBXFileReference; lastKnownFileType = archive.ar; name = libwavpack.a; path = tocaTintas.xcodeproj/Frameworks/libwavpack.a; sourceTree = "<group>"; };
@@ -313,6 +319,10 @@
 				1F48F51C30E6B9AC0011D9FA /* ZPTampaoAtrasado.h */,
 				1F12F2A82C7C85480064C694 /* ZPPrincipal.h */,
 				1F12F2A92C7C85480064C694 /* ZPPrincipal.m */,
+				1F48F52830E83C3A0011D9FA /* ZPJoana.h */,
+				1F48F52930E83C3A0011D9FA /* ZPJoana.m */,
+				1F48F52A30E83C3A0011D9FA /* ZPPerguntasWindowController.h */,
+				1F48F52B30E83C3A0011D9FA /* ZPPerguntasWindowController.m */,
 				1F48F52530E7349F0011D9FA /* ZPConversaWindowController.h */,
 				1F48F52630E7349F0011D9FA /* ZPConversaWindowController.m */,
 				1F94052B30BF3FDC00CB0E7E /* ZPImportarCD.h */,
@@ -687,6 +697,8 @@
 				1FA3F84830940D8500ACF01D /* ZPBarraDeProgresso.m in Sources */,
 				1F2E27723096E283001B0268 /* ZPCatalogoDaApple.m in Sources */,
 				1F7D75202C95DCAF0046E0AC /* M3UPlaylist.m in Sources */,
+				1F48F52C30E83C3A0011D9FA /* ZPJoana.m in Sources */,
+				1F48F52D30E83C3A0011D9FA /* ZPPerguntasWindowController.m in Sources */,
 				1FC8C3F22CE63CE500271175 /* ZPAirPlayStreamer.m in Sources */,
 				1F2E2775309DCEC9001B0268 /* ZPAgoraATocar.m in Sources */,
 				1FA3F84B30949C2000ACF01D /* ZPPosGravacao.m in Sources */,
