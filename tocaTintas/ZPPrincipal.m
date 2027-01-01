@@ -282,7 +282,7 @@ static WavpackStreamReader memoryReader = {
 // Definida junto da página «a tocar».
 static dispatch_queue_t ZPFilaDaPaginaATocar(void);
 
-@interface ZPPrincipal () <AVAudioPlayerDelegate, UNUserNotificationCenterDelegate, NSMenuItemValidation, NSMenuDelegate, ZPFonteDaFila>
+@interface ZPPrincipal () <AVAudioPlayerDelegate, AVSpeechSynthesizerDelegate, UNUserNotificationCenterDelegate, NSMenuItemValidation, NSMenuDelegate, ZPFonteDaFila>
 
 @property (nonatomic, strong) NSTextField *playCountLabel;
 @property (nonatomic, strong) NSMutableDictionary<NSString *, NSNumber *> *trackPlayCounts;   // chave da música → reproduções
@@ -478,6 +478,9 @@ static dispatch_queue_t ZPFilaDaPaginaATocar(void);
 @property (nonatomic, strong, nullable) ZPConversaWindowController *conversa;
 @property (nonatomic, strong, nullable) NSTask *licaoTask;  // o «genio aprender» em curso
 @property (nonatomic, strong, nullable) AVSpeechSynthesizer *vozDoGenio;
+@property (nonatomic, strong, nullable) AVAudioPlayer *somDoGenio;
+@property (nonatomic, strong, nullable) NSMutableData *tramasDoGenio;
+@property (atomic) double frequenciaDoGenio;
 @property (nonatomic, strong) NSTask *refinarTask;                // o «vectorizar refinar» em curso
 @property (nonatomic, strong) NSTimer *relogioDeRefinar;
 @property (nonatomic, strong) NSTask *associarTask;               // o «vectorizar associar» em curso
@@ -2358,7 +2361,7 @@ static AudioObjectID ZPColunasIntegradas(void) {
         [self.licaoTask terminate];
         [self acabarDeOuvir:NO];
         [self.conversa calar];
-        [self.vozDoGenio stopSpeakingAtBoundary:AVSpeechBoundaryImmediate];   // senão ficava gravada
+        [self calarAJoana];   // senão ficava gravada
     }
     if (self.isRecording) {
         // Stop recording
@@ -6500,7 +6503,7 @@ static void ZPLembrar(NSString *gesto, NSString *faixa, NSString *lista, double 
         self.conversa.aGravar = ^BOOL { return fraco.isRecording; };
         self.conversa.aTocar = ^NSString *{ return [fraco linhaATocar]; };
         self.conversa.dizer = ^(NSString *texto) {
-            if (texto.length) [fraco dizer:texto]; else [fraco.vozDoGenio stopSpeakingAtBoundary:AVSpeechBoundaryImmediate];
+            if (texto.length) [fraco dizer:texto]; else [fraco calarAJoana];
         };
         self.conversa.lerSafari = ^NSArray<NSString *> *(NSInteger *erro) { return ZPAbaDoSafari(erro); };
         self.conversa.tocarLista = ^(NSURL *lista) { [fraco loadM3UPlaylist:lista]; };
@@ -6668,7 +6671,7 @@ static NSArray<NSString *> *ZPAbaDoSafari(NSInteger *erroDado) {
     [self dizer:licao[@"percebi"]];
     __weak typeof(self) fraco = self;
     [alerta beginSheetModalForWindow:self.view.window completionHandler:^(NSModalResponse resposta) {
-        [fraco.vozDoGenio stopSpeakingAtBoundary:AVSpeechBoundaryImmediate];
+        [fraco calarAJoana];
         NSFileManager *fm = [NSFileManager defaultManager];
         if (resposta == NSAlertFirstButtonReturn) {
             NSURL *pasta = [ZPPastaDoGenio() URLByAppendingPathComponent:@"licoes" isDirectory:YES];
@@ -6695,10 +6698,23 @@ static NSArray<NSString *> *ZPAbaDoSafari(NSInteger *erroDado) {
     [self dizer:[NSString stringWithFormat:@"%@. %@", item.title, [proposta[@"porque"] ?: @"" stringByReplacingOccurrencesOfString:@"\n— Joana" withString:@""]]];
 }
 
+// Um WAV de 16 bits em memória, com as tramas já aos pares.
+static NSData *ZPWavEstereo(NSData *tramas, uint32_t frequencia) {
+    const uint32_t n = (uint32_t)tramas.length, tudo = n + 36, dezasseis = 16, porSegundo = frequencia * 4;
+    const uint16_t pcm = 1, canais = 2, trama = 4, bits = 16;
+    NSMutableData *d = [NSMutableData dataWithCapacity:n + 44];
+    [d appendBytes:"RIFF" length:4]; [d appendBytes:&tudo length:4]; [d appendBytes:"WAVEfmt " length:8]; [d appendBytes:&dezasseis length:4];
+    [d appendBytes:&pcm length:2]; [d appendBytes:&canais length:2]; [d appendBytes:&frequencia length:4]; [d appendBytes:&porSegundo length:4];
+    [d appendBytes:&trama length:2]; [d appendBytes:&bits length:2]; [d appendBytes:"data" length:4]; [d appendBytes:&n length:4];
+    [d appendData:tramas];
+    return d;
+}
+
 // O génio em voz alta: a Joana, a voz portuguesa do macOS (preferência do ZP),
 // a melhor das instaladas. Sai pela saída de som do sistema, que durante uma
 // gravação é o que se está a gravar: aí cala-se.
 - (void)dizer:(NSString *)texto {
+    [self calarAJoana];
     if (self.isRecording || !texto.length) return;
     AVSpeechSynthesisVoice *joana = nil;
     for (AVSpeechSynthesisVoice *v in AVSpeechSynthesisVoice.speechVoices) {
@@ -6706,9 +6722,51 @@ static NSArray<NSString *> *ZPAbaDoSafari(NSInteger *erroDado) {
     }
     AVSpeechUtterance *fala = [AVSpeechUtterance speechUtteranceWithString:texto];
     fala.voice = joana ?: [AVSpeechSynthesisVoice voiceWithLanguage:@"pt-PT"];
-    if (!self.vozDoGenio) self.vozDoGenio = [[AVSpeechSynthesizer alloc] init];
-    [self.vozDoGenio stopSpeakingAtBoundary:AVSpeechBoundaryImmediate];
-    [self.vozDoGenio speakUtterance:fala];
+    AVSpeechSynthesizer *voz = [[AVSpeechSynthesizer alloc] init];
+    self.vozDoGenio = voz;
+    // A voz é mono, e o macOS manda o mono para o canal central do BlackHole, o
+    // terceiro; a ponte e o AirPlay só lêem os dois primeiros, e ela ficava muda
+    // (2027-01-01). Por isso sintetiza-se primeiro e toca-se em estéreo.
+    // O fim sabe-se pelo delegado: o pedaço vazio do fim não vem.
+    NSMutableData *som = [NSMutableData data];
+    self.tramasDoGenio = som;
+    voz.delegate = self;
+    __weak typeof(self) fraco = self;
+    [voz writeUtterance:fala toBufferCallback:^(AVAudioBuffer *b) {
+        AVAudioPCMBuffer *pcm = [b isKindOfClass:[AVAudioPCMBuffer class]] ? (AVAudioPCMBuffer *)b : nil;
+        if (!pcm.frameLength) return;
+        @synchronized (som) {
+            if (!som.length) fraco.frequenciaDoGenio = pcm.format.sampleRate;
+            for (AVAudioFrameCount k = 0; k < pcm.frameLength; k++) {
+                const NSUInteger p = k * pcm.stride;
+                const float v = pcm.floatChannelData ? pcm.floatChannelData[0][p] : pcm.int16ChannelData ? pcm.int16ChannelData[0][p] / 32768.0f : 0.0f;
+                const int16_t s = (int16_t)lrintf(MAX(-1.0f, MIN(1.0f, v)) * 32767.0f), par[2] = { s, s };
+                [som appendBytes:par length:sizeof par];
+            }
+        }
+    }];
+}
+
+- (void)speechSynthesizer:(AVSpeechSynthesizer *)voz didFinishSpeechUtterance:(AVSpeechUtterance *)fala {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        NSMutableData *som = self.tramasDoGenio;
+        if (self.vozDoGenio != voz || self.isRecording || !som) return;
+        NSData *wav;
+        @synchronized (som) { wav = som.length ? ZPWavEstereo(som, (uint32_t)self.frequenciaDoGenio) : nil; }
+        self.tramasDoGenio = nil;
+        NSError *erro = nil;
+        self.somDoGenio = wav ? [[AVAudioPlayer alloc] initWithData:wav error:&erro] : nil;
+        if (![self.somDoGenio play]) NSLog(@"[Joana] não consegui falar: %@", erro.localizedDescription ?: @"sem som");
+    });
+}
+
+- (void)calarAJoana {
+    AVSpeechSynthesizer *voz = self.vozDoGenio;
+    self.vozDoGenio = nil;   // o que ainda vier desta já não se toca
+    [voz stopSpeakingAtBoundary:AVSpeechBoundaryImmediate];
+    [self.somDoGenio stop];
+    self.somDoGenio = nil;
+    self.tramasDoGenio = nil;
 }
 
 // A consulta externa, a cada faixa que toca: o vectorizar pergunta à
