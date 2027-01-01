@@ -221,6 +221,21 @@ extension Cerebro {
             if quais.isEmpty { continue }
             for r in quais { nota[r, default: 0] += p * log(total / Double(quais.count)) }
         }
+        // Um texto que ele mostrou é sobre uma canção de alguém: só serve se se falar
+        // dela ou de quem a canta. O do Júlio Resende punha piano no Marceneiro.
+        var assunto: [String: String] = [:]
+        memoria.faz("SELECT livro, texto FROM passagens WHERE livro LIKE 'colado:%' AND texto LIKE 'Sobre «%'") {
+            if let m = texto($0, 1).firstMatch(of: #/^Sobre ((?:O disco )?«[^»]+», (?:por|de) [^:]+):/#) { assunto[texto($0, 0)] = String(m.1) }
+        }
+        let falado = " " + ([frase] + nomes).map { palavras(Self.forma($0)) }.joined(separator: " ") + " "
+        for id in Array(nota.keys) {
+            var livro = ""
+            memoria.faz("SELECT livro FROM passagens WHERE rowid = ?", [id]) { livro = texto($0, 0) }
+            guard let a = assunto[livro] else { continue }
+            let partes = a.components(separatedBy: "», ").flatMap { $0.components(separatedBy: " & ") }.map { palavras(Self.forma($0.replacingOccurrences(of: "^(por|de|O disco) ", with: "", options: .regularExpression))) }
+            if !partes.contains(where: { $0.count > 3 && falado.contains(" \($0) ") }) { nota[id] = nil }
+        }
+        if nota.isEmpty { return [] }
         let sozinhas = nota
         // Um livro que fala do assunto fala dele em passagens seguidas: as vizinhas apoiam-se.
         for (k, v) in nota { nota[k] = v + 0.3 * (sozinhas[k - 1] ?? 0) + 0.3 * (sozinhas[k + 1] ?? 0) }
@@ -228,9 +243,10 @@ extension Cerebro {
         let melhores = nota.sorted { ($0.value, $1.key) > ($1.value, $0.key) }.prefix(4)
         for (k, m) in melhores.enumerated() where m.value > 0.45 * melhores.first!.value {
             for id in k == 0 ? [m.key, m.key + 1] : [m.key] where tamanho < 2600 && usadas.insert(id).inserted {   // da melhor, também o que vem a seguir
-                memoria.faz("SELECT p.texto, l.titulo, CASE WHEN p.livro LIKE 'colado:%' THEN 0 ELSE p.pagina END, p.livro = (SELECT livro FROM passagens WHERE rowid = ?) FROM passagens p JOIN livros l ON l.ficheiro = p.livro WHERE p.rowid = ?", [m.key, id]) { s in
+                memoria.faz("SELECT p.texto, l.titulo, CASE WHEN p.livro LIKE 'colado:%' THEN 0 ELSE p.pagina END, p.livro = (SELECT livro FROM passagens WHERE rowid = ?), p.livro FROM passagens p JOIN livros l ON l.ficheiro = p.livro WHERE p.rowid = ?", [m.key, id]) { s in
                     if sqlite3_column_int(s, 3) == 0 { return }
-                    r.append(texto(s, 0)); tamanho += r.last!.count
+                    let deQue = assunto[texto(s, 4)].map { texto(s, 0).hasPrefix("Sobre ") ? "" : "Sobre \($0): " } ?? ""
+                    r.append(deQue + texto(s, 0)); tamanho += r.last!.count
                     let pagina = sqlite3_column_int(s, 2), f = texto(s, 1) + (pagina > 0 ? ", p. \(pagina)" : "")
                     self.lidas.append((f, r.last!))
                     aviso("  \(f): \(r.last!.prefix(90))")

@@ -5029,9 +5029,11 @@ static NSString *ZPLinhaDoURL(NSURL *url) {
 - (void)ouvirOQueOMusicaToca:(NSDictionary *)m {
     NSString *pid = [m[@"pid"] uppercaseString];
     const BOOL parado = [m[@"estado"] isEqualToString:@"stopped"] || !m[@"titulo"];
-    if (self.ouvidoPid && (parado || ![pid isEqualToString:self.ouvidoPid])) {
-        [self acabarDeOuvir:self.musicaDuracao > 0.0 && [self posicaoEstimadaDoMusica] >= self.musicaDuracao - 6.0];
-    }
+    // A última da fila não dá lugar a outra: o Música volta ao princípio dela e
+    // pára («Fado das Mágoas», 2027-01-01). A repetida também volta ao princípio.
+    const BOOL noFim = self.musicaDuracao > 0.0 && [self posicaoEstimadaDoMusica] >= self.musicaDuracao - 6.0;
+    const BOOL voltou = noFim && [m[@"posicao"] doubleValue] < 6.0;
+    if (self.ouvidoPid && (parado || voltou || ![pid isEqualToString:self.ouvidoPid])) [self acabarDeOuvir:noFim];
     if (parado || !pid.length || ![m[@"estado"] isEqualToString:@"playing"] || [m[@"classe"] isEqualToString:@"URL track"]) return;
     [self ouvirALinhaDoMusica:pid posicao:[m[@"posicao"] doubleValue] duracao:[m[@"duracao"] doubleValue]];
 }
