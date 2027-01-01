@@ -162,6 +162,37 @@ static void ZPSoErros(enum ggml_log_level nivel, const char *texto, void *ctx) {
     return (s - n) / (s + n);
 }
 
+- (double)previsaoDe:(NSString *)texto a:(NSArray<NSString *> *)falas sistema:(NSString *)sistema {
+    NSData *t = [self pecasDe:texto inicio:NO];
+    const llama_token *p = t.bytes;
+    const int n = (int)MIN(t.length / sizeof *p, llama_n_batch(_ctx));
+    if (n < 2 || ![self ler:[self pecasDe:[self moldar:falas sistema:sistema] inicio:YES] em:1]) return NAN;
+    const llama_pos de = (llama_pos)(_tem[1].length / sizeof *p);
+    const int voc = llama_vocab_n_tokens(_voc);
+    double soma = 0;
+    double (^log_p)(const float *, llama_token) = ^double(const float *l, llama_token x) {
+        float maior = -FLT_MAX; for (int i = 0; i < voc; ++i) maior = MAX(maior, l[i]);
+        double z = 0; for (int i = 0; i < voc; ++i) z += exp((double)l[i] - maior);
+        return (double)l[x] - maior - log(z);
+    };
+    const float *l = llama_get_logits_ith(_ctx, -1);
+    if (!l) return NAN;
+    soma += log_p(l, p[0]);
+    llama_batch_ext_clear(_lote);
+    for (int k = 0; k + 1 < n; ++k) {
+        const int32_t x = llama_batch_ext_add_token(_lote, 1, p[k]);
+        if (x < 0) return NAN;
+        const llama_pos onde = de + k;
+        llama_batch_ext_set_pos(_lote, x, &onde);
+        llama_batch_ext_set_output_logits(_lote, x, true);
+    }
+    const BOOL leu = llama_process(_ctx, LLAMA_PROCESS_TYPE_DECODE, _lote) == 0;
+    if (!leu) { llama_memory_clear(llama_get_memory(_ctx), true); _tem[0].length = _tem[1].length = 0; return NAN; }
+    for (int k = 0; k + 1 < n; ++k) { if (!(l = llama_get_logits_ith(_ctx, k))) { soma = NAN; break; } soma += log_p(l, p[k + 1]); }
+    llama_memory_seq_rm(llama_get_memory(_ctx), 1, de, -1);   // fica só o pedido, para a frase seguinte
+    return soma / n;
+}
+
 - (nullable NSString *)responderA:(NSArray<NSString *> *)falas sistema:(NSString *)sistema temperatura:(float)temperatura
                           semente:(uint32_t)semente maximo:(int)maximo bocado:(nullable BOOL (^)(NSString *))bocado {
     const llama_seq_id seq = self.aParte ? 1 : 0;

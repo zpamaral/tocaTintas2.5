@@ -235,6 +235,21 @@ extension Cerebro {
             let partes = a.components(separatedBy: "», ").flatMap { $0.components(separatedBy: " & ") }.map { palavras(Self.forma($0.replacingOccurrences(of: "^(por|de|O disco) ", with: "", options: .regularExpression))) }
             if !partes.contains(where: { $0.count > 3 && falado.contains(" \($0) ") }) { nota[id] = nil }
         }
+        // Perguntando-se por alguém ou por uma canção, só serve o que fale deles: pela
+        // Ada de Castro vinha a Custódia Maria, só por ser de fados (2027-01-01).
+        var chamados: [String] = []
+        for nome in nomes {
+            let n = palavras(Self.forma(nome))
+            if n.count > 3 { chamados.append(n) }
+            if artistasDitos[n] != nil, let apelido = n.split(separator: " ").last, artistasDitos[String(apelido)] != nil { chamados.append(String(apelido)) }
+        }
+        if !chamados.isEmpty {
+            for id in Array(nota.keys) {
+                var t = ""
+                memoria.faz("SELECT p.texto || ' ' || COALESCE((SELECT q.texto FROM passagens q WHERE q.rowid = p.rowid - 1 AND q.livro = p.livro), '') FROM passagens p WHERE p.rowid = ?", [id]) { t = " " + self.palavras(Self.forma(texto($0, 0))) + " " }
+                if !chamados.contains(where: { t.contains(" \($0) ") }) { nota[id] = nil }
+            }
+        }
         if nota.isEmpty { return [] }
         let sozinhas = nota
         // Um livro que fala do assunto fala dele em passagens seguidas: as vizinhas apoiam-se.

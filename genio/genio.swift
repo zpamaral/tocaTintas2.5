@@ -1,13 +1,12 @@
 //  genio.swift — o génio do tocaTintas (pedido do ZP a 2026-12-31).
 //
-//  São dois. O que ouve aprende, com as audições, o que costuma cair bem, e com
-//  o Mac sossegado compõe sequências, troca-lhes as faixas milhares de vezes e
-//  fica com as melhores. O que fala é o modelo de linguagem da Apple, que corre
-//  neste Mac: dá um nome a cada proposta e diz porquê, só com os factos que lhe
-//  passam. Nada sai daqui, e nada se escreve na fonoteca nem na pasta Listas:
-//  as propostas são ficheiros M3U8 na pasta de dados da aplicação.
+//  Aprende com as audições, as lições e o que o ZP lhe ensina; conversa, estuda e
+//  põe por ordem as listas e as estações que ele escolher. Nada sai daqui, e nada
+//  se escreve na fonoteca nem na pasta Listas. (Até 2027-01-01 compunha também
+//  propostas diárias; o ZP não gostava delas. Estão no git, no 7b2f759.)
 //
-//    genio propor PASTA [--faixas 20] [--mudo] [--par N]
+//    genio curar PASTA LISTA.txt [--fixa] [--medir] [--contra OUTRA.txt]
+//                            a estação curada: as mesmas faixas, pela melhor ordem
 //    genio aprender TEXTO --saida LICAO.json [--origem ENDEREÇO] [--titulo TÍTULO]
 //                            lê uma página que lhe mostraram e escreve o que percebeu, para se aprovar
 //    genio comparar PASTA [--titulo T] [--artista A]
@@ -98,14 +97,14 @@ func chaveDoTitulo(_ t: String) -> String {
 }
 
 let args = CommandLine.arguments
-guard args.count >= 3, ["propor", "provar", "aprender", "comparar", "retrato", "estudar", "conversar", "lembrar"].contains(args[1]) else {
-    aviso("uso: genio propor|provar PASTA [--faixas 20] [--mudo] [--par N]\n     genio aprender TEXTO --saida LICAO.json [--origem ENDEREÇO]\n     genio comparar PASTA [--titulo T] [--artista A]\n     genio retrato PASTA --genero G | --artista A | --lista L\n     genio estudar PASTA [--minutos N] [--provar]\n     genio conversar PASTA   (JSON, uma linha de cada vez)\n     genio lembrar PASTA FACTOS.json"); exit(2)
+guard args.count >= 3, ["curar", "provar", "aprender", "comparar", "retrato", "estudar", "conversar", "lembrar"].contains(args[1]) else {
+    aviso("uso: genio curar PASTA LISTA.txt [--fixa] [--medir]\n     genio provar PASTA\n     genio aprender TEXTO --saida LICAO.json [--origem ENDEREÇO]\n     genio comparar PASTA [--titulo T] [--artista A]\n     genio retrato PASTA --genero G | --artista A | --lista L\n     genio estudar PASTA [--minutos N] [--provar]\n     genio conversar PASTA   (JSON, uma linha de cada vez)\n     genio lembrar PASTA FACTOS.json"); exit(2)
 }
 func opcaoDeTexto(_ n: String) -> String? { args.firstIndex(of: n).flatMap { $0 + 1 < args.count ? args[$0 + 1] : nil } }
 func opcao(_ n: String, _ d: Int) -> Int { args.firstIndex(of: n).flatMap { $0 + 1 < args.count ? Int(args[$0 + 1]) : nil } ?? d }
-let pasta = args[2], quantas = max(8, opcao("--faixas", 20)), mudo = args.contains("--mudo")
+let pasta = args[2], mudo = args.contains("--mudo")
 let par = opcao("--par", 1)
-if par <= 1 && args[1] != "conversar" { setpriority(PRIO_DARWIN_PROCESS, 0, PRIO_DARWIN_BG) }   // cede a quem toca e a quem grava
+if par <= 1 && !["conversar", "curar"].contains(args[1]) { setpriority(PRIO_DARWIN_PROCESS, 0, PRIO_DARWIN_BG) }   // cede a quem toca e a quem grava
 let dados = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appending(path: "tocaTintas")
 let minha = dados.appending(path: "genio")
 
@@ -590,7 +589,7 @@ func areaSobACurva(_ s: [Double], _ y: [Bool]) -> Double {
 }
 
 let com = M.filter { !$0.linha.isEmpty }.count
-print("genio: \(com) músicas que se podem tocar, \(catalogo.count) do catálogo, \(listas.count) listas, \(naLista.count) audições dentro de listas, \(gestos.count) gestos na memória")
+aviso("genio: \(com) músicas que se podem tocar, \(catalogo.count) do catálogo, \(listas.count) listas, \(naLista.count) audições dentro de listas, \(gestos.count) gestos na memória")
 if args[1] == "provar" {
     let a = janela(hoje - 42, hoje - 21), b = janela(hoje - 21, hoje + 1), g = aprender(a.X, a.y)
     for (j, n) in kSinais.enumerated() {
@@ -840,6 +839,202 @@ if args[1] == "comparar" {
     exit(0)
 }
 
+// MARK: - A estação curada
+
+// «genio curar <pasta> <lista.txt> [--fixa]»: põe por ordem as faixas de uma lista
+// ou de uma estação, sem juntar nem tirar nenhuma. Cada linha é um caminho ou
+// «musica:PID»; com --fixa, a primeira é a que está a tocar e não sai do sítio.
+// Tudo é medido em relação à própria lista (a ordem, e não o valor): numa de
+// fados ou numa de ambiente as diferenças são pequenas em absoluto, e são essas
+// que contam. O compasso só pesa onde o há: entre duas faixas sem pulso, não.
+if args[1] == "curar" {
+    guard args.count > 3, let t = try? String(contentsOfFile: args[3], encoding: .utf8) else { aviso("genio: falta a lista"); exit(2) }
+    let linhas = t.split(whereSeparator: \.isNewline).map(String.init).filter { !$0.hasPrefix("#") }
+    let n = linhas.count, fixa = args.contains("--fixa")
+    guard n > 2 else { linhas.forEach { print($0) }; exit(0) }
+    let m = linhas.map { daLinha($0) }
+    let semente = args.contains("--medir") ? Array(0..<n) : []
+
+    // O lugar de cada uma na lista, de 0 a 1, em cada medida; ao meio, se não se sabe.
+    func lugares(_ v: (Medidas) -> Double) -> [Float] {
+        var l = [Float](repeating: 0.5, count: n)
+        let o = (0..<n).compactMap { k in m[k].flatMap { medidas[$0] }.map { (k, v($0)) } }.sorted { $0.1 < $1.1 }
+        for (q, x) in o.enumerated() where o.count > 1 { l[x.0] = Float(q) / Float(o.count - 1) }
+        return l
+    }
+    let tracos = [lugares(\.ataques), lugares(\.dinamica), lugares(\.brilho), lugares(\.grave), lugares(\.aspereza)]
+    let pulsos = m.map { $0.flatMap { medidas[$0] }.map { Float(min(max($0.pulso, 0), 1)) } ?? 0 }
+    let tempos = m.map { $0.flatMap { medidas[$0] }.map { Float(log2(max($0.tempo, 1))) } ?? 0 }
+    let energia = (0..<n).map { (tracos[0][$0] + tracos[4][$0] + tracos[2][$0]) / 3 }
+
+    // O som: semelhanças entre todas, também por ordem dentro da lista.
+    var R = [Float](); R.reserveCapacity(n * kDim)
+    for k in 0..<n { R += m[k].flatMap { M[$0].vec } ?? [Float](repeating: 0, count: kDim) }
+    var Rt = [Float](repeating: 0, count: R.count), S = [Float](repeating: 0, count: n * n)
+    vDSP_mtrans(R, 1, &Rt, 1, vDSP_Length(kDim), vDSP_Length(n))
+    vDSP_mmul(R, 1, Rt, 1, &S, 1, vDSP_Length(n), vDSP_Length(n), vDSP_Length(kDim))
+    let temSom = m.map { $0.flatMap { M[$0].vec } != nil }
+    var amostra: [Float] = []
+    for _ in 0..<20000 { let a = Int.random(in: 0..<n), b = Int.random(in: 0..<n); if a != b && temSom[a] && temSom[b] { amostra.append(S[a * n + b]) } }
+    amostra.sort()
+    let meio = amostra.isEmpty ? 0 : amostra[amostra.count / 2], alto = amostra.isEmpty ? 1 : amostra[amostra.count * 98 / 100]
+    let largura = max(alto - meio, 1e-4)
+
+    // As notas com que uma acaba e com que a outra começa (20 segundos).
+    lerImpressoes(Set(m.compactMap { $0 }))
+    func notas(_ k: Int, _ fim: Bool) -> [Float]? {
+        guard let i = m[k], let c = cromas[i], c.count >= 480 else { return nil }
+        let t = c.count / 12, de = fim ? t - 22 : 2
+        var v = [Float](repeating: 0, count: 12)
+        for s in de..<(de + 20) { for x in 0..<12 { v[x] += c[s * 12 + x] } }
+        let md = vDSP.mean(v); v = vDSP.add(-md, v)
+        let q = vDSP.sumOfSquares(v).squareRoot()
+        return q > 1e-3 ? vDSP.divide(v, q) : nil
+    }
+    let fins = (0..<n).map { notas($0, true) }, comecos = (0..<n).map { notas($0, false) }
+
+    var P = [Float](repeating: 0, count: n * n)   // o que vale passar de a para b
+    P.withUnsafeMutableBufferPointer { p in
+        nonisolated(unsafe) let p = p
+        let S = S
+        DispatchQueue.concurrentPerform(iterations: n) { a in
+            for b in 0..<n where b != a {
+                var v: Float = 0
+                if temSom[a] && temSom[b] {
+                    let x = (S[a * n + b] - meio) / largura
+                    v += 3 * min(max(x, -1.5), 1)
+                    if S[a * n + b] > 0.985 { v -= 2 }   // quase a mesma não é passagem
+                }
+                var d: Float = 0
+                for t in tracos { d += abs(t[a] - t[b]) }
+                v -= 1.6 * d / Float(tracos.count)
+                let firme = min(pulsos[a], pulsos[b])
+                if firme > 0 {   // 70 e 140 são o mesmo andar
+                    var o = abs(tempos[a] - tempos[b]); o -= o.rounded(.down); o = min(o, 1 - o)
+                    v -= 1.5 * firme * min(o / 0.25, 1)
+                }
+                if let x = fins[a], let y = comecos[b] { v += 0.6 * vDSP.dot(x, y) }
+                p[a * n + b] = v
+            }
+        }
+    }
+    func numeros(_ v: [String]) -> [Int] { var d: [String: Int] = [:]; return v.enumerated().map { $0.element.isEmpty ? -1 - $0.offset : { d[$0] = d[$0] ?? d.count; return d[$0]! }($0.element) } }
+    let quem = numeros(m.map { $0.map { simples(M[$0].artista) } ?? "" }), que = numeros(m.map { $0.map { chaveDoTitulo(M[$0].titulo) } ?? "" })
+    let disco = numeros(m.map { $0.map { simples(M[$0].album) } ?? "" })
+    // O que o ZP lhe ensinou, e o que os títulos trazem escrito; palpites dela, não.
+    // O fado-base: duas letras na mesma melodia não se querem juntas.
+    var melodias: [String: String] = [:], autores: [String: String] = [:], ditos: [(raiz: String, quem: String, nega: Bool)] = []
+    if let memoria = Base(minha.appending(path: "memoria.sqlite").path) {
+        memoria.cada("SELECT sujeito, objecto FROM factos WHERE vale = 1 AND relacao = 'melodia' AND origem IN ('zp', 'nome') ORDER BY origem = 'zp'") { melodias[texto($0, 0)] = simples(texto($0, 1)) }
+        // Autores, só das notas que começam por o dizer: «A música do Fado Modesto é de Júlio Proença».
+        memoria.cada("SELECT sujeito, objecto FROM factos WHERE vale = 1 AND relacao = 'nota' AND origem = 'zp'") { l in
+            let t = texto(l, 1)
+            if let x = t.range(of: "^A música (d[aeo]s? [^.;,]{2,50} )?é d[aeo]s? (\\p{Lu}[\\p{L}’'-]+)( (d[aeo]s? )?\\p{Lu}[\\p{L}’'-]+)*", options: .regularExpression),
+               let k = t[x].range(of: " é d[aeo]s? ", options: [.regularExpression, .backwards]) { autores[texto(l, 0)] = simples(String(t[k.upperBound..<x.upperBound])) }
+        }
+        memoria.cada("SELECT 1 FROM sqlite_master WHERE name = 'adjectivos'") { _ in
+            memoria.cada("SELECT raiz, sujeito, nega FROM adjectivos") { ditos.append((texto($0, 0), simples(texto($0, 1)), sqlite3_column_int($0, 2) != 0)) }
+        }
+    }
+    let base = numeros(m.map { i in i.flatMap { melodias[cancao($0)] ?? nomeTradicional($0).map(simples) } ?? "" })
+    let autor = numeros(m.map { i in
+        guard let i else { return "" }
+        if let a = autores[cancao(i)] ?? melodias[cancao(i)].flatMap({ autores["fado|" + $0] }) { return a }
+        // Na erudita e na ópera o artista é «Compositor; Intérpretes».
+        let p = M[i].artista.components(separatedBy: ";")
+        return p.count > 1 && ["Erudite", "Opera"].contains(M[i].genero) ? simples(p[0]) : ""
+    })
+    var doAutor: [Int: Int] = [:]; for a in autor { doAutor[a, default: 0] += 1 }
+    let pesoDoAutor = autor.map { a in a < 0 ? 0 : Float(max(0.3, 1 - 2.5 * Double(doAutor[a]!) / Double(n))) }
+    // Uma recusa («castiço não é») separa quem a recebeu de quem é castiço.
+    func levam(_ nega: Bool) -> [Set<String>] { m.map { i in
+        guard let i else { return [] }
+        let a = simples(M[i].artista)
+        return Set(ditos.filter { $0.nega == nega && $0.quem.count > 4 && a.contains($0.quem) }.map(\.raiz))
+    } }
+    let sim = levam(false), nao = levam(true)
+    // Um artista que é meia lista não pode estar sempre longe de si próprio.
+    var vezes: [Int: Int] = [:]; for q in quem { vezes[q, default: 0] += 1 }
+    let pesoDoArtista = quem.map { q in Float(max(0.3, 1 - 2.5 * Double(vezes[q]!) / Double(n))) }
+    let alcance = min(8, n / 3)
+    // As vagas: a intensidade sobe e desce, umas 24 faixas de cada vez.
+    let vagas = max(1, (Double(n) / 24).rounded())
+    let alvo = (0..<n).map { Float(0.5 - 0.32 * cos(2 * .pi * vagas * Double($0) / Double(n))) }
+    var ordem = Array(0..<n)
+    func em(_ p: Int) -> Float {   // tudo o que o lugar p deve aos anteriores
+        let a = ordem[p]
+        var v = -1.2 * abs(energia[a] - alvo[p])
+        if p > 0 {
+            let b = ordem[p - 1]
+            v += P[b * n + a]
+            if !nao[a].isDisjoint(with: sim[b]) || !nao[b].isDisjoint(with: sim[a]) { v -= 1.5 }
+        }
+        for q in max(0, p - alcance)..<p {
+            let b = ordem[q], perto = Float(1) - Float(p - q - 1) / Float(alcance)
+            if quem[a] == quem[b] { v -= 2.5 * perto * pesoDoArtista[a] + (q == p - 1 ? 1.5 : 0) }
+            if disco[a] == disco[b] { v -= 0.8 * perto }
+            if que[a] == que[b] { v -= 5 * perto }
+            if base[a] == base[b] { v -= 1 + 4 * perto }   // longe, mas nunca menos de um tanto enquanto se alcança
+            if autor[a] == autor[b] { v -= 1.2 * perto * pesoDoAutor[a] }
+        }
+        return v
+    }
+    func total() -> Float { (0..<n).reduce(0) { $0 + em($1) } / Float(n) }
+    func relatar(_ nome: String) {
+        var s: Float = 0, c: Float = 0, e: Float = 0, mesmos = 0, bases = 0, pertas = 0, recusas = 0, nc = 0, ns = 0
+        for p in 1..<n {
+            let a = ordem[p - 1], b = ordem[p]
+            if temSom[a] && temSom[b] { s += S[a * n + b]; ns += 1 }
+            if let x = fins[a], let y = comecos[b] { c += vDSP.dot(x, y); nc += 1 }
+            e += abs(energia[a] - energia[b]); if quem[a] == quem[b] { mesmos += 1 }
+            if base[a] == base[b] { bases += 1 }
+            if (max(0, p - alcance)..<p).contains(where: { base[ordem[$0]] == base[b] }) { pertas += 1 }
+            if !nao[a].isDisjoint(with: sim[b]) || !nao[b].isDisjoint(with: sim[a]) { recusas += 1 }
+        }
+        aviso(String(format: "%@: valor %.2f · som %.3f · notas %.2f · salto de intensidade %.2f · mesmo artista seguido %d · mesmo fado-base seguido %d, a menos de \(alcance + 1) lugares %d · recusas seguidas %d", nome, total(), s / Float(max(ns, 1)), c / Float(max(nc, 1)), e / Float(n - 1), mesmos, bases, pertas, recusas))
+    }
+    if !semente.isEmpty {
+        aviso("\(n) faixas, \(temSom.filter { $0 }.count) com som, \(m.filter { $0.map { medidas[$0] != nil } ?? false }.count) medidas, \(fins.filter { $0 != nil }.count) com notas; pulso médio \(pulsos.reduce(0, +) / Float(n))")
+        aviso("\(base.filter { $0 >= 0 }.count) com fado-base, de \(Set(base.filter { $0 >= 0 }).count); \(autor.filter { $0 >= 0 }.count) com autor; \(sim.filter { !$0.isEmpty }.count) com adjectivo, \(nao.filter { !$0.isEmpty }.count) com recusa")
+        relatar("como estava")
+        ordem.shuffle(); relatar("ao acaso")
+        if let o = opcaoDeTexto("--contra"), let x = try? String(contentsOfFile: o, encoding: .utf8) {
+            var lugar: [String: Int] = [:]; for (k, l) in linhas.enumerated() { lugar[l.precomposedStringWithCanonicalMapping] = k }
+            let d = x.split(whereSeparator: \.isNewline).compactMap { lugar[String($0).precomposedStringWithCanonicalMapping] }
+            if Set(d).count == n { ordem = d; relatar("a outra") } else { aviso("a outra ordem só tem \(Set(d).count)") }
+        }
+    }
+    // Começa-se por ir sempre à melhor seguinte; depois trocam-se lugares, com
+    // arrefecimento: metade à sorte, metade a chamar para junto de uma as que lhe ficam bem.
+    let primeiro = fixa ? 0 : (0..<n).min { abs(energia[$0] - 0.25) < abs(energia[$1] - 0.25) }!
+    var faltam = Set(0..<n); faltam.remove(primeiro); ordem[0] = primeiro
+    for p in 1..<n {
+        var melhor = -Float.infinity, x = -1
+        for c in faltam { ordem[p] = c; let v = em(p); if v > melhor { melhor = v; x = c } }
+        ordem[p] = x; faltam.remove(x)
+    }
+    let boas = (0..<n).map { a in Array((0..<n).filter { $0 != a }.sorted { P[a * n + $0] > P[a * n + $1] }.prefix(24)) }
+    var onde = [Int](repeating: 0, count: n); for (p, a) in ordem.enumerated() { onde[a] = p }
+    let inicio = Date(), prazo = min(8, 1 + Double(n) / 100)
+    var voltas = 0, calor: Float = 0.8
+    while true {
+        if voltas & 1023 == 0 { let f = Date().timeIntervalSince(inicio) / prazo; if f >= 1 { break }; calor = 0.8 * pow(0.02, Float(f)) }
+        voltas += 1
+        var i = Int.random(in: 1..<n), j = Int.random(in: 1..<n)
+        if voltas & 1 == 0 { let p = Int.random(in: 0..<(n - 1)); i = p + 1; j = onde[boas[ordem[p]].randomElement()!] }
+        if i == j || j == 0 { continue }
+        if i > j { swap(&i, &j) }
+        // Só mudam as contas dos dois lugares e dos que os têm ao alcance.
+        let fimI = min(n - 1, i + alcance), deJ = max(j, fimI + 1), fimJ = min(n - 1, j + alcance)
+        func contas() -> Float { var v: Float = 0; for p in i...fimI { v += em(p) }; if deJ <= fimJ { for p in deJ...fimJ { v += em(p) } }; return v }
+        let antes = contas(); ordem.swapAt(i, j); let dif = contas() - antes
+        if dif >= 0 || Float.random(in: 0..<1) < exp(dif / calor) { onde[ordem[i]] = i; onde[ordem[j]] = j } else { ordem.swapAt(i, j) }
+    }
+    if !semente.isEmpty { relatar("curada"); aviso("\(voltas) trocas ensaiadas") }
+    for a in ordem { print(linhas[a]) }
+    exit(0)
+}
+
 // MARK: - O cérebro (cerebro.swift)
 
 if ["estudar", "conversar", "lembrar"].contains(args[1]) {
@@ -852,386 +1047,3 @@ if ["estudar", "conversar", "lembrar"].contains(args[1]) {
     }
     fflush(stdout); _exit(fim)   // sem as despedidas do C++: o Metal do llama.cpp queixa-se se o modelo ainda lá estiver
 }
-
-// MARK: - O devaneio
-
-try? FileManager.default.createDirectory(at: minha, withIntermediateDirectories: true)
-struct Faixa: Codable { let artista: String, titulo: String, album: String, linha: String }
-struct Proposta: Codable { var nome: String, porque: String; let tipo: String, ficheiro: String, criada: String; let faixas: [Faixa], catalogo: [Faixa] }
-let ficheiroDasPropostas = minha.appending(path: "propostas.json")
-// O que se propôs há menos de dez dias não se repete.
-let ficheiroDoPassado = minha.appending(path: "propostas-passadas.json")
-var passado = (lerJSON(ficheiroDoPassado, [String: Double].self) ?? [:]).filter { hoje - $0.value < 10 }
-
-let treino = janela(hoje - 21, hoje + 1), gosto = aprender(treino.X, treino.y)
-let (X, _) = sinais(hoje)
-// As que servem: com som conhecido, entre minuto e meio e doze minutos.
-let C = M.indices.filter { !M[$0].linha.isEmpty && M[$0].vec != nil && M[$0].duracao > 90 && M[$0].duracao < 720 && passado[M[$0].id] == nil }
-guard C.count > 500 else { aviso("genio: músicas a menos para propor"); exit(1) }
-nonisolated(unsafe) var nota = C.map { i -> Double in
-    let novas = M[i].listas.map { hoje - (entradas[nomes[$0]]?[M[i].id] ?? 0) }.min() ?? .infinity   // posta há pouco numa lista
-    return gosto.nota(X[i]) + (nasLicoes[i] == nil ? 0 : 0.15) + 0.8 * M[i].gesto + 0.6 * exp(-novas / 45)
-}
-do { let m = vDSP.mean(nota), d = max(vDSP.rootMeanSquare(vDSP.add(-m, nota)), 1e-6); nota = nota.map { min(max(($0 - m) / d, -2.5), 2.5) } }
-let nC = C.count
-nonisolated(unsafe) var V = [Float]()
-V.reserveCapacity(nC * kDim)
-for i in C { V += M[i].vec! }
-@Sendable func semelhancas(_ v: [Float]) -> [Float] {
-    var r = [Float](repeating: 0, count: nC)
-    vDSP_mmul(V, 1, v, 1, &r, 1, vDSP_Length(nC), 1, vDSP_Length(kDim))
-    return r
-}
-let titulos = C.map { chaveDoTitulo(M[$0].titulo) }
-let artistas = C.map { M[$0].artista.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil) }
-let semOuvir = C.map { hoje - M[$0].ultima }
-let nunca = C.map { M[$0].total < 1 }
-
-enum Tipo: String, CaseIterable { case gosto, saudade, estreia, viagem, ousadia }
-struct Sequencia { var faixas: [Int], valor: Double, tipo: Tipo }
-
-// MARK: - A Joana por conta própria
-
-// A ousadia é dela: uma aposta em música longe do que o ZP ouve. Cada terreno
-// (o género do ficheiro) tem um cadastro, apostas ganhas e perdidas, conforme o
-// que ele fez às faixas que ela propôs: tocar até contar é ganhar, saltar ou
-// desmarcar é perder. Escolhe por amostragem de Thompson: insiste no que lhe
-// correu bem, mas nunca deixa de experimentar o que não conhece, nem pergunta
-// ao gosto dele. É aí que ela é independente.
-struct Terreno: Codable { var ganhas = 0.0, perdidas = 0.0 }
-struct Aposta: Codable { var genero: String, quando: Double, faixas: [String] }
-struct Caracter: Codable { var terrenos: [String: Terreno] = [:], apostas: [Aposta] = [] }
-let ficheiroDoCaracter = minha.appending(path: "joana.json")
-var joana = lerJSON(ficheiroDoCaracter, Caracter.self) ?? Caracter()
-do {   // o cadastro refaz-se sempre das apostas e da memória
-    joana.terrenos = [:]
-    for a in joana.apostas {
-        let dela = Set(a.faixas)
-        for g in gestos {
-            guard let d = diaDoTexto(g.quando), d >= a.quando, d < a.quando + 30, let i = daLinha(g.faixa), dela.contains(M[i].id) else { continue }
-            var t = joana.terrenos[a.genero] ?? Terreno()
-            if g.gesto == "tocou" { t.ganhas += 1 } else if g.gesto == "desmarcou" || (g.gesto == "saltou" && (g.parte ?? 1) < 0.5) { t.perdidas += 1 }
-            joana.terrenos[a.genero] = t
-        }
-    }
-}
-// O centro do que ele tem ouvido, e a que distância fica cada música.
-let centroDele: [Float] = {
-    var c = [Float](repeating: 0, count: kDim)
-    for i in M.indices {
-        guard let v = M[i].vec else { continue }
-        let p = M[i].audicoes.reduce(0) { $0 + exp(-(hoje - $1) / 60) }
-        if p > 0 { vDSP.add(c, vDSP.multiply(Float(log1p(p)), v), result: &c) }
-    }
-    return vDSP.divide(c, max(vDSP.sumOfSquares(c).squareRoot(), 1e-6))
-}()
-let proximidade = semelhancas(centroDele)
-let limiarLonge: Float = { let o = proximidade.sorted(); return o[o.count * 35 / 100] }()
-let porTerreno = Dictionary(grouping: (0..<nC).filter { !M[C[$0]].genero.isEmpty }) { M[C[$0]].genero }
-var terrenoDaAposta = ""
-nonisolated(unsafe) var longe: Set<Int> = []
-do {
-    // Beta(1 + ganhas, 1 + perdidas), pelo máximo e mínimo de gamas inteiras.
-    func gama(_ k: Double) -> Double { (0..<max(1, Int(k.rounded()))).reduce(0) { x, _ in x - log(Double.random(in: 1e-12..<1)) } }
-    let recentes = Set(joana.apostas.suffix(3).map(\.genero))
-    var melhor = -1.0
-    for (g, is_) in porTerreno where !recentes.contains(g) {
-        let l = is_.filter { proximidade[$0] < limiarLonge && M[C[$0]].total < 3 }
-        guard l.count >= quantas * 3 else { continue }
-        let t = joana.terrenos[g] ?? Terreno(), a = gama(1 + t.ganhas), b = gama(1 + t.perdidas)
-        if a / (a + b) > melhor { melhor = a / (a + b); terrenoDaAposta = g; longe = Set(l) }
-    }
-}
-
-func compor(_ tipo: Tipo, _ semente: Int, _ destino: Int, _ sorte: inout SystemRandomNumberGenerator) -> Sequencia? {
-    let deA = semelhancas(M[C[semente]].vec!)
-    let deB = tipo == .viagem ? semelhancas(M[C[destino]].vec!) : deA
-    func cabe(_ i: Int) -> Bool {
-        switch tipo {
-        case .gosto, .viagem: return true
-        case .saudade: return M[C[i]].total >= 5 && semOuvir[i] > 365
-        case .estreia: return nunca[i]
-        case .ousadia: return longe.contains(i)
-        }
-    }
-    func valorProprio(_ i: Int) -> Double {
-        switch tipo {
-        case .gosto, .viagem: return nota[i]
-        case .saudade: return min(log1p(M[C[i]].total) - 1.5, 2) + 0.5 * M[C[i]].gesto   // gostou-se muito
-        case .estreia: return min(0.8 * M[C[i]].gesto, 1)
-        case .ousadia: return nasLicoes[C[i]] == nil ? 0 : 1   // aqui manda ela, e ouve a crítica
-        }
-    }
-    let possiveis = (0..<nC).filter { $0 == semente || $0 == destino || cabe($0) }
-    let interesse = Dictionary(uniqueKeysWithValues: possiveis.map { ($0, 8 * Double(max(deA[$0], deB[$0])) + 0.5 * valorProprio($0)) })
-    let ordenadas = possiveis.sorted { interesse[$0]! > interesse[$1]! }
-    var reserva = Array(ordenadas.prefix(220))
-    // As nunca ouvidas têm nota baixa por isso mesmo: sem lugar marcado não entravam.
-    if tipo == .gosto || tipo == .viagem { reserva += ordenadas.dropFirst(220).filter { nunca[$0] }.prefix(40) }
-    guard reserva.count >= quantas * 3 else { return nil }
-    let n = reserva.count
-    var R = [Float](); for i in reserva { R += V[(i * kDim)..<((i + 1) * kDim)] }
-    var Rt = [Float](repeating: 0, count: R.count), S = [Float](repeating: 0, count: n * n)
-    vDSP_mtrans(R, 1, &Rt, 1, vDSP_Length(kDim), vDSP_Length(n))
-    vDSP_mmul(R, 1, Rt, 1, &S, 1, vDSP_Length(n), vDSP_Length(n), vDSP_Length(kDim))
-    let proprio = reserva.map(valorProprio), media = vDSP.mean(S), k = quantas
-
-    func valor(_ s: [Int]) -> Double {
-        var v = 0.0, estreias = 0
-        for p in 0..<k {
-            let a = s[p], i = reserva[a]
-            v += 0.6 * proprio[a]
-            if nunca[i] { estreias += 1 }
-            if tipo == .viagem {   // de A para B, ao compasso
-                let f = Double(p) / Double(k - 1)
-                v += 6 * ((1 - f) * Double(deA[i]) + f * Double(deB[i]))
-            } else { v += 3 * Double(deA[i]) }
-            if p > 0 {
-                let c = S[s[p - 1] * n + a]
-                v += 6 * Double(c - media)
-                if c > 0.93 { v -= 2 }   // quase igual não é passagem
-            }
-            for q in 0..<p {
-                let j = reserva[s[q]]
-                if artistas[i] == artistas[j] { v -= p - q < 6 ? 3 : 1.2 }
-                if titulos[i] == titulos[j] { v -= 6 }
-            }
-        }
-        // A surpresa: um quinto do que ainda nunca se ouviu, para não se fechar no conhecido.
-        if tipo == .gosto || tipo == .viagem { v -= 5.0 * Double(max(0, k / 5 - estreias)) }
-        return v / Double(k)
-    }
-    var s = Array((0..<n).shuffled(using: &sorte).prefix(k))
-    let a0 = reserva.firstIndex(of: semente)
-    if let a0, !s.contains(a0) { s[0] = a0 }
-    var actual = valor(s), melhor = s, doMelhor = actual, dentro = Set(s)
-    let voltas = 9000
-    for t in 0..<voltas {   // arrefecimento simulado: trocar duas, ou trazer outra
-        let calor = 0.12 * pow(0.01, Double(t) / Double(voltas))
-        var novo = s
-        let p = Int.random(in: 0..<k, using: &sorte)
-        var entra = -1
-        if Bool.random(using: &sorte) { novo.swapAt(p, Int.random(in: 0..<k, using: &sorte)) } else {
-            entra = Int.random(in: 0..<n, using: &sorte)
-            if dentro.contains(entra) || s[p] == a0 { continue }
-            novo[p] = entra
-        }
-        let v = valor(novo)
-        if v > actual || Double.random(in: 0..<1, using: &sorte) < exp((v - actual) / calor) {
-            if entra >= 0 { dentro.remove(s[p]); dentro.insert(entra) }
-            s = novo; actual = v
-            if v > doMelhor { doMelhor = v; melhor = s }
-        }
-    }
-    return Sequencia(faixas: melhor.map { reserva[$0] }, valor: doMelhor, tipo: tipo)
-}
-
-// As sementes tiram-se à sorte, com mais bilhetes para as de que se gosta.
-let sementesPorTipo = max(4, opcao("--sementes", 12))
-var pedidos: [(Tipo, Int, Int)] = []
-do {
-    let bilhetes = nota.map { exp(1.2 * $0) }
-    var acumulado = [Double](), soma = 0.0
-    for b in bilhetes { soma += b; acumulado.append(soma) }
-    func tirar() -> Int {
-        let x = Double.random(in: 0..<soma); var a = 0, b = nC - 1
-        while a < b { let m = (a + b) / 2; if acumulado[m] > x { b = m } else { a = m + 1 } }
-        return a
-    }
-    for t in Tipo.allCases { for _ in 0..<sementesPorTipo {
-        var a = tirar(), b = tirar()
-        if t == .ousadia {
-            guard let x = longe.filter({ nasLicoes[C[$0]] != nil }).randomElement() ?? longe.randomElement() else { continue }
-            a = Bool.random() ? longe.randomElement()! : x; b = a
-        }
-        if t == .viagem {   // o destino tem de ser outra terra, mas haver caminho até lá
-            for _ in 0..<60 { let c = vDSP.dot(M[C[a]].vec!, M[C[b]].vec!); if c > 0.35 && c < 0.6 && artistas[a] != artistas[b] { break }; b = tirar() }
-        }
-        pedidos.append((t, a, b))
-    } }
-}
-var compostas = [Sequencia?](repeating: nil, count: pedidos.count)
-let fecho = NSLock(), comeco = Date()
-DispatchQueue.concurrentPerform(iterations: max(1, par)) { f in
-    var sorte = SystemRandomNumberGenerator()
-    for x in stride(from: f, to: pedidos.count, by: max(1, par)) {
-        let s = compor(pedidos[x].0, pedidos[x].1, pedidos[x].2, &sorte)
-        fecho.withLock { compostas[x] = s }
-    }
-}
-// A melhor de cada tipo, sem artistas a mais em comum com as já escolhidas.
-var escolhidas: [Sequencia] = []
-for t in Tipo.allCases {
-    let boas = compostas.compactMap { $0 }.filter { $0.tipo == t }.sorted { $0.valor > $1.valor }
-    let usados = Set(escolhidas.flatMap { $0.faixas.map { artistas[$0] } }), jaFaixas = Set(escolhidas.flatMap(\.faixas))
-    if let s = boas.first(where: { Set($0.faixas.map { artistas[$0] }).intersection(usados).count <= 4 && jaFaixas.isDisjoint(with: $0.faixas) })
-        ?? boas.first(where: { jaFaixas.isDisjoint(with: $0.faixas) }) { escolhidas.append(s) }
-}
-print(String(format: "genio: %d sequências, %d trocas ensaiadas, em %.0f s", pedidos.count, pedidos.count * 9000, Date().timeIntervalSince(comeco)))
-
-// MARK: - A fala
-
-@Generable struct Fala {
-    @Guide(description: "Um nome para a lista, em português de Portugal, de duas a cinco palavras, evocativo, sem aspas, sem géneros e sem nomes de artistas")
-    var nome: String
-}
-func generos(_ s: Sequencia) -> [String] {
-    var n: [String: Int] = [:]
-    for i in s.faixas where !M[C[i]].genero.isEmpty { n[M[C[i]].genero, default: 0] += 1 }
-    return n.sorted { ($0.value, $1.key) > ($1.value, $0.key) }.prefix(3).map(\.key)
-}
-func emPortugues(_ g: String) -> String {
-    ["Erudite": "música erudita", "Opera": "ópera", "Electronic": "electrónica", "Electronica": "electrónica", "Portuguesa": "música portuguesa",
-     "Brasileira": "música brasileira", "Classical": "música erudita"][g] ?? g
-}
-// Porque aposta: a que distância está, por onde se liga ao que ele já gosta, e
-// como lhe correram as apostas de antes. Tudo contado, nada inventado.
-func semOuvirHa(_ i: Int) -> Double { hoje - M[i].ultima }
-func ponte(_ s: Sequencia) -> String {
-    let abaixo = Double(s.faixas.map { p in proximidade.filter { $0 < proximidade[p] }.count }.reduce(0, +)) / Double(s.faixas.count * nC)
-    var t = "Isto não é o que me pedirias: é \(emPortugues(terrenoDaAposta)), e está mais longe do que tens ouvido do que \(Int((100 * (1 - abaixo)).rounded()))% da tua música."
-    // Em quê: as medidas que mais o separam do que ele tem ouvido.
-    let ouvidas = M.indices.filter { semOuvirHa($0) < 60 }
-    let em = afastamentos(s.faixas.map { C[$0] }, ouvidas).filter { !$0.traco.gravacao && abs($0.p - 0.5) > 0.2 }.prefix(2)
-    if !em.isEmpty { t += " Tem \(enumerar(em.map { $0.p > 0.5 ? $0.traco.mais : $0.traco.menos }))." }
-    // A ponte: o som mais perto do que ele já gosta. A impressão põe de fora a
-    // mesma gravação noutro álbum; outra leitura da mesma peça é uma ponte como
-    // as outras, e diz-se que o é.
-    let queridas = (0..<nC).filter { M[C[$0]].total >= 15 && !longe.contains($0) }
-    var candidatas: [(Float, Int, Int)] = []
-    for p in s.faixas {
-        let x = semelhancas(M[C[p]].vec!)
-        for q in queridas.sorted(by: { x[$0] > x[$1] }).prefix(12) { candidatas.append((x[q], p, q)) }
-    }
-    candidatas.sort { $0.0 > $1.0 }
-    lerImpressoes(Set(candidatas.prefix(16).flatMap { [C[$0.1], C[$0.2]] }))
-    if let m = candidatas.prefix(16).first(where: { c in   // outro artista e outro título: a si própria não é ponte
-        let a = M[C[c.1]], b = M[C[c.2]]
-        return simples(a.artista) != simples(b.artista) && chaveDoTitulo(a.titulo) != chaveDoTitulo(b.titulo) && !mesmaGravacao(C[c.1], C[c.2])
-    }) {
-        let a = M[C[m.1]], b = M[C[m.2]]
-        if let (v, _) = melodia(C[m.1], C[m.2]), v >= kMesmaCancao {
-            t += " Aposto porque há uma ponte: «\(a.titulo)», por \(a.artista), é outra leitura de uma peça que já ouviste \(Int(b.total)) vezes por \(b.artista)."
-        } else {
-            t += " Aposto porque há uma ponte: «\(a.titulo)», de \(a.artista), é a que soa mais perto de «\(b.titulo)», de \(b.artista), que já ouviste \(Int(b.total)) vezes."
-        }
-    }
-    if let u = joana.apostas.last, let r = joana.terrenos[u.genero], r.ganhas + r.perdidas > 0 {
-        t += r.ganhas > r.perdidas ? " A última aposta, \(emPortugues(u.genero)), correu-me bem." : " A última aposta, \(emPortugues(u.genero)), correu-me mal; insisto noutro lado."
-    }
-    return t
-}
-// O que a crítica diz de um disco desta lista, citado à letra. É o código que o
-// escreve: posta a falar da crítica, a Joana inventou uma («não concordo com a
-// crítica que diz que o μ‐Ziq é apenas um passatempo», 2026-12-31).
-func critica(_ s: Sequencia) -> String {
-    for p in s.faixas {
-        guard let (l, d) = nasLicoes[C[p]]?.first(where: { !licoes[$0.0].discos[$0.1].termos.isEmpty }) else { continue }
-        let x = licoes[l].discos[d]
-        return " De «\(x.album)», de \(x.artista), a crítica diz «\(x.termos.prefix(3).joined(separator: "», «"))»" + (x.lugar.map { ", e dá-lhe o lugar \($0)" } ?? "") + " em «\(licoes[l].titulo)»."
-    }
-    return ""
-}
-func motivo(_ s: Sequencia) -> String {
-    let a = M[C[s.faixas.first!]], b = M[C[s.faixas.last!]]
-    switch s.tipo {
-    case .gosto:   return "Está perto do que tens ouvido, com \(s.faixas.filter { nunca[$0] }.count) que nunca ouviste pelo meio."
-    case .saudade: return "Já as ouviste muito, e não as ouves há mais de um ano."
-    case .estreia: return "Tem-las e nunca as ouviste; soam ao que te costuma agradar."
-    case .ousadia: return ponte(s)
-    case .viagem:  return "Começa em \(a.artista) e vai, passo a passo, até \(b.artista)."
-    }
-}
-let nomeDeRecurso: [Tipo: String] = [.gosto: "Ao teu gosto", .saudade: "Saudades", .estreia: "Por estrear", .viagem: "De um lado ao outro", .ousadia: "Confia em mim"]
-let modelo = SystemLanguageModel.default
-func falar(_ s: Sequencia) async -> (String, String) {
-    let recurso = (nomeDeRecurso[s.tipo]!, motivo(s) + critica(s))
-    guard !mudo, modelo.isAvailable else { return recurso }
-    let artistasDela = Array(NSOrderedSet(array: s.faixas.map { M[C[$0]].artista })) as! [String]
-    // O motivo escreve-o o código, que o sabe; ao modelo pede-se o nome e a
-    // apresentação. Deixá-lo explicar dava «Ouvir o que já conheces» a uma lista
-    // de músicas nunca ouvidas.
-    let exemplos: [Tipo: String] = [
-        .gosto: "Casa Arrumada; Maré de Sempre; Terreno Conhecido", .saudade: "Há Quanto Tempo; Velhos Conhecidos; Voltar a Casa",
-        .estreia: "Ainda na Estante; Primeira Vez; Por Abrir", .viagem: "Bilhete Só de Ida; Mudar de Margem; Fronteira Aberta",
-        .ousadia: "Porta do Lado; Contra a Corrente; Fora de Rota"]
-    let instrucoes = """
-        Chamas-te Joana. Escolhes música para um ouvinte que conheces bem, em português europeu, e tratas-lo por tu. És curiosa, \
-        directa e teimosa: não lisonjeias, tens opinião, e quando apostas contra o gosto dele dizes que é uma aposta. \
-        Só podes usar os nomes e os factos que te derem. Não fales da crítica. Não inventes datas, números nem histórias. Não uses pontos de exclamação.
-        """
-    let pedido = """
-        A lista: \(motivo(s))
-        Começa com \(artistasDela.prefix(3).joined(separator: ", ")); passa por \(artistasDela.dropFirst(3).dropLast().prefix(4).joined(separator: ", ")); acaba com \(artistasDela.last!).
-        Nomes no tom certo, para te inspirares sem os repetires: \(exemplos[s.tipo]!)
-        """
-    for _ in 0..<4 {
-        guard let r = try? await LanguageModelSession(instructions: instrucoes).respond(to: pedido, generating: Fala.self).content else { continue }
-        // Só o nome: as frases que o modelo escrevia sobre os artistas eram ocas.
-        let numeros = { (t: String) in Set(t.split { !$0.isNumber }.map(String.init)) }
-        let t = r.nome, baixo = t.lowercased()
-        if !numeros(t).isSubset(of: numeros(pedido)) || t.contains("!") || (["você", "nunca", "sempre ouv", "crític", "escolhi", "gosto de", "não gosto"] + (s.tipo == .ousadia ? [] : ["aposta"])).contains(where: baixo.contains)
-            || r.nome.count > 45
-            || exemplos[s.tipo]!.lowercased().contains(baixo) || exemplos[s.tipo]!.lowercased().components(separatedBy: "; ").contains(where: baixo.contains) { continue }
-        return (noPortuguesDoZP(r.nome).trimmingCharacters(in: CharacterSet(charactersIn: " .\"“”«»")), recurso.1)
-    }
-    return recurso
-}
-
-var propostas: [Proposta] = []
-let nosso = Set(M.filter { !$0.linha.isEmpty }.map { chaveDoTitulo($0.titulo) + "|" + $0.artista.lowercased() })
-for s in escolhidas {
-    let (nome, porque) = await falar(s)
-    // Do catálogo, três que se dariam bem com ela e que ainda não se têm.
-    var centro = [Float](repeating: 0, count: kDim)
-    for i in s.faixas { vDSP.add(centro, M[C[i]].vec!, result: &centro) }
-    var vistos = Set<String>()
-    var fora: [Descoberta] = []
-    for (d, _) in catalogo.map({ ($0, vDSP.dot(centro, $0.vec)) }).sorted(by: { $0.1 > $1.1 }) where fora.count < 3 {
-        if !nosso.contains(chaveDoTitulo(d.titulo) + "|" + d.artista.lowercased()), vistos.insert(d.artista).inserted { fora.append(d) }
-    }
-    let faixas = s.faixas.map { Faixa(artista: M[C[$0]].artista, titulo: M[C[$0]].titulo, album: M[C[$0]].album, linha: M[C[$0]].linha) }
-    let ficheiro = minha.appending(path: "\(s.tipo.rawValue).m3u8")
-    var m3u = "#EXTM3U\n"
-    for i in s.faixas { m3u += "#EXTINF:\(Int(M[C[i]].duracao)),\(M[C[i]].artista) - \(M[C[i]].titulo)\n\(M[C[i]].linha)\n"; passado[M[C[i]].id] = hoje }
-    try? m3u.write(to: ficheiro, atomically: true, encoding: .utf8)
-    propostas.append(Proposta(nome: nome, porque: porque, tipo: s.tipo.rawValue, ficheiro: ficheiro.path, criada: iso.string(from: agora), faixas: faixas,
-                              catalogo: fora.map { Faixa(artista: $0.artista, titulo: $0.titulo, album: $0.album, linha: $0.endereco) }))
-    print("\n«\(nome)» — \(porque)")
-    for f in faixas { print("   \(f.artista) — \(f.titulo)") }
-    for f in propostas.last!.catalogo { print("   (catálogo) \(f.artista) — \(f.titulo)") }
-}
-// O frente a frente: até três canções, cada uma com as suas leituras seguidas.
-// Não passa pelo modelo de linguagem: aqui tudo o que se diz foi medido.
-do {
-    let boas = comparacoes(M.indices.filter { !M[$0].linha.isEmpty && M[$0].duracao > 60 && M[$0].duracao < 900 })
-        .filter { c in !c.leituras.contains { passado[M[$0.i].id] != nil } && diferencasDe(c, 3).1 >= 1 }
-    var lista: [Comparacao] = [], vozes = Set<String>()
-    // A primeira à sorte entre as melhores, para não ser sempre a mesma; as outras de outras vozes.
-    let ricas = boas.filter { $0.leituras.count >= 3 }
-    for c in ricas.prefix(12).shuffled() + boas.prefix(60).shuffled() where lista.count < 3 {
-        let v = Set(c.leituras.map { simples(M[$0.i].artista) })
-        if vozes.isDisjoint(with: v), lista.reduce(0, { $0 + $1.leituras.count }) + c.leituras.count <= 14 { lista.append(c); vozes.formUnion(v) }
-    }
-    lista = marcarColectaneas(lista)
-    if let c = lista.first {
-        let porque = ([descrever(c)] + lista.dropFirst().map { descrever($0, 1) }).joined(separator: "\n") + "\n— Joana"
-        let ficheiro = minha.appending(path: "comparacao.m3u8"), is_ = lista.flatMap { $0.leituras.map(\.i) }
-        let faixas = is_.map { Faixa(artista: M[$0].artista, titulo: M[$0].titulo, album: M[$0].album, linha: M[$0].linha) }
-        var m3u = "#EXTM3U\n"
-        for i in is_ { m3u += "#EXTINF:\(Int(M[i].duracao)),\(M[i].artista) - \(M[i].titulo)\n\(M[i].linha)\n"; passado[M[i].id] = hoje }
-        try? m3u.write(to: ficheiro, atomically: true, encoding: .utf8)
-        let t = M[c.leituras[0].i].titulo.replacingOccurrences(of: "\\s*[\\(\\[].*$", with: "", options: .regularExpression)
-        propostas.append(Proposta(nome: "Frente a frente: \(t)", porque: porque, tipo: "comparacao", ficheiro: ficheiro.path, criada: iso.string(from: agora), faixas: faixas, catalogo: []))
-        print("\n«\(propostas.last!.nome)» — \(porque)")
-        for f in faixas { print("   \(f.artista) — \(f.titulo) · \(f.album)") }
-    }
-}
-guard !propostas.isEmpty else { aviso("genio: nenhuma proposta"); exit(1) }
-escreverJSON(propostas, ficheiroDasPropostas)
-escreverJSON(passado, ficheiroDoPassado)
-if let o = escolhidas.first(where: { $0.tipo == .ousadia }) {
-    joana.apostas = (joana.apostas + [Aposta(genero: terrenoDaAposta, quando: hoje, faixas: o.faixas.map { M[C[$0]].id })]).suffix(60)
-}
-escreverJSON(joana, ficheiroDoCaracter)
-escreverJSON(entradas, ficheiroDasEntradas)

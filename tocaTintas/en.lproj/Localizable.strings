@@ -306,9 +306,6 @@
 "genius_not_kept" = "The lesson could not be saved.";
 "genius_denied" = "Permission is missing: System Settings ▸ Privacy & Security ▸ Automation ▸ tocaTintas ▸ Safari.";
 "genius_menu" = "Genie";
-"genius_thinking" = "Thinking…";
-"genius_again" = "Ask for Others";
-"genius_catalogue" = "From the catalogue, to discover:";
 "up_next_title" = "Up Next";
 "up_next_artist" = "Artist";
 "up_next_song" = "Title";
@@ -400,3 +397,9 @@
 "unplayable_file_title" = "Could not play: %@";
 "damaged_file_body_script" = "In the folder %@, run %@.";
 "damaged_file_body" = "Check the file in %@.";
+"curated_working" = "Putting in order…";
+"curated_menu" = "Curated Station";
+"curated_pick" = "Choose a playlist…";
+"curated_choose" = "Which playlist should Joana put in order?";
+"curated_failed" = "Joana could not put this playlist in order.";
+"genius_thinking" = "Thinking…";

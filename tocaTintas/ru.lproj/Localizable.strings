@@ -314,9 +314,6 @@
 "genius_not_kept" = "Не удалось сохранить урок.";
 "genius_denied" = "Нет разрешения: Системные настройки ▸ Конфиденциальность и безопасность ▸ Автоматизация ▸ tocaTintas ▸ Safari.";
 "genius_menu" = "Джинн";
-"genius_thinking" = "Думает…";
-"genius_again" = "Другие предложения";
-"genius_catalogue" = "Из каталога, для открытия:";
 "up_next_title" = "Далее";
 "up_next_artist" = "Исполнитель";
 "up_next_song" = "Название";
@@ -408,3 +405,9 @@
 "unplayable_file_title" = "Не удалось воспроизвести: %@";
 "damaged_file_body_script" = "В папке %@ запустите %@.";
 "damaged_file_body" = "Проверьте файл в %@.";
+"curated_working" = "Упорядочивает…";
+"curated_menu" = "Станция от Жуаны";
+"curated_pick" = "Выбрать плейлист…";
+"curated_choose" = "Какой плейлист упорядочить Жуане?";
+"curated_failed" = "Жуана не смогла упорядочить этот плейлист.";
+"genius_thinking" = "Думает…";

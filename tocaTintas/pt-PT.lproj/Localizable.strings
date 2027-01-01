@@ -306,9 +306,6 @@
 "genius_not_kept" = "Não foi possível guardar a lição.";
 "genius_denied" = "Falta a licença: Definições do Sistema ▸ Privacidade e Segurança ▸ Automatização ▸ tocaTintas ▸ Safari.";
 "genius_menu" = "Génio";
-"genius_thinking" = "A pensar…";
-"genius_again" = "Pedir outras";
-"genius_catalogue" = "Do catálogo, para descobrir:";
 "up_next_title" = "A seguir";
 "up_next_artist" = "Artista";
 "up_next_song" = "Título";
@@ -400,3 +397,9 @@
 "unplayable_file_title" = "Não foi possível tocar: %@";
 "damaged_file_body_script" = "Na pasta %@, corre %@.";
 "damaged_file_body" = "Ver o ficheiro em %@.";
+"curated_working" = "A pôr por ordem…";
+"curated_menu" = "Estação curada";
+"curated_pick" = "Escolher uma lista…";
+"curated_choose" = "Que lista há-de a Joana pôr por ordem?";
+"curated_failed" = "A Joana não conseguiu pôr esta lista por ordem.";
+"genius_thinking" = "A pensar…";

@@ -462,7 +462,7 @@ static dispatch_queue_t ZPFilaDaPaginaATocar(void);
 // Uma estação não baralha: o aleatório que estava ligado fica suspenso (o botão
 // em cinzento-claro) e volta quando a estação dá lugar a outra lista.
 @property (nonatomic) BOOL aleatorioSuspenso;
-@property (nonatomic, strong, nullable) NSArray<NSURL *> *listaDoGenio;   // a proposta em vigor: tem uma ordem pensada, e também não se baralha
+@property (nonatomic, strong, nullable) NSArray<NSURL *> *listaDoGenio;   // uma lista feita pela Joana na conversa: tem uma ordem pensada, e também não se baralha
 @property (nonatomic, strong) NSTask *assinaturasTask;
 @property (nonatomic, strong) NSURL *sementeDoMusicaACabeca;   // a linha «musica:» da semente, quando a estação nasce do excerto dela
 @property (nonatomic, copy) NSArray<NSString *> *sementeDoExcerto;   // artista, álbum e título da faixa de que se tirou o excerto (para o vectorizar a reconhecer)
@@ -471,7 +471,10 @@ static dispatch_queue_t ZPFilaDaPaginaATocar(void);
 @property (nonatomic, strong) ZPContagens *janelaDasContagens;   // Reprodução ▸ Contagens…
 @property (nonatomic, strong) NSTask *mapearTask;   // o «vectorizar mapear» a correr
 @property (nonatomic, copy, nullable) NSString *listaNome;  // o nome da M3U8 a tocar, para a memória do génio
-@property (nonatomic, strong) NSTask *genioTask;            // o «genio propor» em curso
+@property (nonatomic, strong) NSTask *genioTask;            // o «genio estudar» em curso
+@property (nonatomic, strong, nullable) NSTask *curaTask;   // o «genio curar» em curso
+@property (nonatomic) BOOL listaCurada;                     // a lista em vigor volta a ser curada em cada ciclo
+@property (nonatomic) BOOL estacaoCurada;                   // e a estação, sempre que se prolonga
 @property (nonatomic, strong) NSMenu *menuDoGenio;
 @property (nonatomic, strong, nullable) NSTask *ouvidoTask;     // o «vectorizar escutar» da linha do Música que está a tocar
 @property (nonatomic, copy, nullable) NSString *ouvidoPid;      // a última linha que se escutou, ou se decidiu não escutar
@@ -2358,6 +2361,7 @@ static AudioObjectID ZPColunasIntegradas(void) {
         [self.refinarTask terminate];
         [self.associarTask terminate];
         [self.genioTask terminate];
+        [self.curaTask terminate];
         [self.licaoTask terminate];
         [self acabarDeOuvir:NO];
         [self.conversa calar];
@@ -5488,7 +5492,7 @@ static NSURL *ZPVectorizar(void) {
     return flac ? flac.path : faixa.path;
 }
 
-// Uma estação ou uma proposta do génio: a ordem é parte do que se escolheu.
+// Uma estação ou uma lista feita pela Joana: a ordem é parte do que se escolheu.
 - (BOOL)haOrdemPropria {
     return [self haEstacaoCorrente] || (self.isPlaylistModeActive && self.listaDoGenio && self.audioFiles == self.listaDoGenio);
 }
@@ -5763,6 +5767,7 @@ static NSString *ZPNomeDaEstacao(NSString *artista, NSString *titulo, NSString *
             forte.estacaoExcerto = apagar;   // o adoptarLista largou o da estação anterior
             forte.estacaoQuemE = apagar ? quemE : nil;
             forte.estacaoFila = nil;
+            forte.estacaoCurada = NO;
             forte.estacaoDesmarcadas = [NSMutableSet set];
             forte.estacaoPromovidas = [NSMutableOrderedSet orderedSetWithArray:lembrado[@"promovidas"] ?: @[]];
             forte.estacaoRejeitadas = [NSMutableOrderedSet orderedSetWithArray:lembrado[@"rejeitadas"] ?: @[]];
@@ -5900,6 +5905,7 @@ static NSDictionary<NSString *, NSDictionary<NSString *, NSArray<NSString *> *> 
             if (estado != 0 || nova.count == antes) { forte.estacaoEsgotada = YES; return; }
             [forte.estacaoInfo addEntriesFromDictionary:pormenores];
             [forte trocarAFilaDaEstacaoPor:nova];
+            if (forte.estacaoCurada) [forte curarAFila:NO];   // as novas entram na ordem dela
         });
     });
 }
@@ -6039,6 +6045,7 @@ static NSMutableDictionary<NSString *, NSArray<NSString *> *> *ZPLerInfoDaEstaca
     self.listaNome = nil;
     if (!self.listaDoCiclo) return;
     self.listaDoCiclo = nil;
+    self.listaCurada = NO;
     self.listaInfo = nil;
     [self esquecerOsAjustesDaLista];
 }
@@ -6080,6 +6087,8 @@ static NSMutableDictionary<NSString *, NSArray<NSString *> *> *ZPLerInfoDaEstaca
     [self esquecerOsAjustesDaLista];
     // Cada ciclo tem a sua semente: a primeira do baralho novo.
     [self encadearOAleatorioDaLista:YES];
+    // Quem chama ainda vai pôr o índice: a curadoria parte dele.
+    if (self.listaCurada) dispatch_async(dispatch_get_main_queue(), ^{ [self curarAFila:NO]; });
     if (refeita) dispatch_async(dispatch_get_main_queue(), ^{ [self createComboBox]; });
 }
 
@@ -6389,11 +6398,11 @@ static NSMutableDictionary<NSString *, NSArray<NSString *> *> *ZPLerInfoDaEstaca
     __weak typeof(self) fraco = self;
     self.relogioDeRefinar = [NSTimer scheduledTimerWithTimeInterval:30 * 60 repeats:YES block:^(NSTimer *t) {
         [fraco refinarAssinaturas];
-        [fraco chamarOGenio:NO];
+        [fraco porAJoanaAEstudar];
     }];
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(120 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
         [fraco refinarAssinaturas];
-        [fraco chamarOGenio:NO];
+        [fraco porAJoanaAEstudar];
     });
 }
 
@@ -6401,8 +6410,8 @@ static NSMutableDictionary<NSString *, NSArray<NSString *> *> *ZPLerInfoDaEstaca
 
 // O génio é um executável à parte (fonte em genio/genio.swift, feito pelo
 // genio/compilar.sh): aprende o gosto com as audições, as listas e os gestos,
-// compõe quatro propostas por dia e dá-lhes nome com o modelo de linguagem do
-// macOS. Só propõe: aparecem em Reprodução ▸ Génio, e tocam-se como uma lista.
+// põe por ordem a lista ou a estação que se lhe der (Estação curada) e conversa.
+// As propostas diárias saíram a 2027-01-01, a pedido do ZP.
 // Tudo o que escreve fica em genio/, na pasta de dados da aplicação.
 static NSURL *ZPPastaDoGenio(void) {
     return [[[NSFileManager defaultManager] URLsForDirectory:NSApplicationSupportDirectory inDomains:NSUserDomainMask].firstObject
@@ -6432,21 +6441,25 @@ static void ZPLembrar(NSString *gesto, NSString *faixa, NSString *lista, double 
     });
 }
 
-- (void)chamarOGenio:(BOOL)jaAgora {
-    if (self.genioTask || self.isRecording || (!jaAgora && NSProcessInfo.processInfo.lowPowerModeEnabled)) return;
+// O estudo, uma vez por dia: que fados partilham a música, o que não soa ao
+// género que traz escrito, e o que há a perguntar sobre isso. Fica tudo em
+// genio/memoria.sqlite; as perguntas fá-las a Joana na conversa.
+- (void)porAJoanaAEstudar {
+    static NSString *const kUltimoEstudo = @"ZPUltimoEstudoDaJoana";
+    if (self.genioTask || self.curaTask || self.isRecording || self.conversa.window.visible || NSProcessInfo.processInfo.lowPowerModeEnabled) return;   // um modelo de cada vez na memória
+    NSDate *ultimo = [[NSUserDefaults standardUserDefaults] objectForKey:kUltimoEstudo];
+    if ([ultimo isKindOfClass:[NSDate class]] && [[NSCalendar currentCalendar] isDateInToday:ultimo]) return;
     NSURL *genio = [[NSBundle mainBundle] URLForResource:@"genio" withExtension:nil];
     NSString *pasta = [self loadSongsDirectoryPath];
     NSFileManager *fm = [NSFileManager defaultManager];
     if (!genio || ![fm fileExistsAtPath:[pasta stringByAppendingPathComponent:@".fonoteca.sqlite"]]) return;
-    NSDate *ultima = [fm attributesOfItemAtPath:[ZPPastaDoGenio() URLByAppendingPathComponent:@"propostas.json"].path error:NULL][NSFileModificationDate];
-    if (!jaAgora && ultima && [[NSCalendar currentCalendar] isDateInToday:ultima]) return;
     [fm createDirectoryAtURL:ZPPastaDoGenio() withIntermediateDirectories:YES attributes:nil error:NULL];
     NSString *registo = [ZPPastaDoGenio() URLByAppendingPathComponent:@"genio.log"].path;
     [fm createFileAtPath:registo contents:nil attributes:nil];   // só o da última vez
     NSFileHandle *log = ZPRegistoParaAcrescentar(registo);
     NSTask *task = [[NSTask alloc] init];
     task.executableURL = genio;
-    task.arguments = @[@"propor", pasta];
+    task.arguments = @[@"estudar", pasta];
     task.standardInput = [NSFileHandle fileHandleWithNullDevice];
     task.standardOutput = log ?: [NSFileHandle fileHandleWithNullDevice];
     task.standardError = log ?: [NSFileHandle fileHandleWithNullDevice];
@@ -6454,40 +6467,108 @@ static void ZPLembrar(NSString *gesto, NSString *faixa, NSString *lista, double 
     task.terminationHandler = ^(NSTask *acabou) {
         [log closeFile];
         dispatch_async(dispatch_get_main_queue(), ^{
-            if (fraco.genioTask != acabou) return;
-            fraco.genioTask = nil;
-            if (acabou.terminationReason == NSTaskTerminationReasonExit && acabou.terminationStatus == 0) [fraco porAJoanaAEstudar:genio pasta:pasta];
+            if (fraco.genioTask == acabou) fraco.genioTask = nil;
+            // Interrompido por uma gravação, tenta-se outra vez na meia hora seguinte.
+            if (acabou.terminationReason == NSTaskTerminationReasonExit) [[NSUserDefaults standardUserDefaults] setObject:[NSDate date] forKey:kUltimoEstudo];
         });
-    };
-    NSError *erro = nil;
-    if (![task launchAndReturnError:&erro]) {
-        NSLog(@"[Génio] %@", erro.localizedDescription);
-        [log closeFile];
-        return;
-    }
-    self.genioTask = task;
-}
-
-// Depois das propostas, o estudo: que fados partilham a música, o que não soa ao
-// género que traz escrito, e o que há a perguntar sobre isso. Fica tudo em
-// genio/memoria.sqlite; as perguntas fá-las a Joana na conversa.
-- (void)porAJoanaAEstudar:(NSURL *)genio pasta:(NSString *)pasta {
-    if (self.genioTask || self.isRecording || self.conversa.window.visible) return;   // um modelo de cada vez na memória
-    NSTask *task = [[NSTask alloc] init];
-    task.executableURL = genio;
-    task.arguments = @[@"estudar", pasta];
-    NSFileHandle *log = ZPRegistoParaAcrescentar([ZPPastaDoGenio() URLByAppendingPathComponent:@"genio.log"].path);
-    task.standardInput = [NSFileHandle fileHandleWithNullDevice];
-    task.standardOutput = log ?: [NSFileHandle fileHandleWithNullDevice];
-    task.standardError = log ?: [NSFileHandle fileHandleWithNullDevice];
-    __weak typeof(self) fraco = self;
-    task.terminationHandler = ^(NSTask *acabou) {
-        [log closeFile];
-        dispatch_async(dispatch_get_main_queue(), ^{ if (fraco.genioTask == acabou) fraco.genioTask = nil; });
     };
     NSError *erro = nil;
     if (![task launchAndReturnError:&erro]) { NSLog(@"[Génio] %@", erro.localizedDescription); [log closeFile]; return; }
     self.genioTask = task;
+}
+
+#pragma mark A estação curada
+
+- (BOOL)haFilaParaCurar {
+    return [self haEstacaoCorrente] || (self.listaDeFicheiro && [self haListaCorrente]);
+}
+
+// Reprodução ▸ Génio ▸ Estação curada: a Joana põe por ordem a lista ou a estação
+// que está em vigor; sem nenhuma, pergunta por uma lista.
+- (void)estacaoCurada:(id)sender {
+    if (self.curaTask || self.isRecording) { NSBeep(); return; }
+    if ([self haFilaParaCurar]) { [self curarAFila:YES]; return; }
+    NSOpenPanel *painel = [NSOpenPanel openPanel];
+    NSMutableArray<UTType *> *tipos = [NSMutableArray array];
+    for (NSString *e in @[@"m3u8", @"m3u"]) { UTType *t = [UTType typeWithFilenameExtension:e]; if (t) [tipos addObject:t]; }
+    painel.allowedContentTypes = tipos;
+    painel.message = NSLocalizedString(@"curated_choose", @"Que lista há-de a Joana pôr por ordem?");
+    painel.directoryURL = [NSURL fileURLWithPath:[[self loadSongsDirectoryPath] stringByAppendingPathComponent:@"Listas"] isDirectory:YES];
+    __weak typeof(self) fraco = self;
+    [painel beginWithCompletionHandler:^(NSModalResponse resposta) {
+        __strong typeof(fraco) forte = fraco;
+        if (resposta != NSModalResponseOK || !painel.URL || !forte) return;
+        [forte loadM3UPlaylist:painel.URL];
+        if ([forte haFilaParaCurar]) [forte curarAFila:YES]; else NSBeep();
+    }];
+}
+
+// A faixa em curso fica onde está e a reprodução não dá por nada: muda só o que
+// ainda não tocou. Não entra nem sai nenhuma; as desmarcadas em «A seguir» não
+// contam, e ficam no fim da janela. O ficheiro da lista não é alterado.
+- (void)curarAFila:(BOOL)pedida {
+    if (self.curaTask || self.isRecording || ![self haFilaParaCurar]) return;
+    NSURL *genio = [[NSBundle mainBundle] URLForResource:@"genio" withExtension:nil];
+    NSString *pasta = [self loadSongsDirectoryPath];
+    NSMutableArray<NSString *> *marcadas = [NSMutableArray array], *fora = [NSMutableArray array];
+    for (NSArray<NSString *> *f in [self proximasDaFila]) [[f[4] isEqualToString:@"1"] ? marcadas : fora addObject:f[0]];
+    if (!genio || marcadas.count < 3) { if (pedida) NSBeep(); return; }
+    NSArray<NSURL *> *lista = [self currentPlaybackList];
+    NSString *emCurso = self.currentTrackIndex >= 0 && self.currentTrackIndex < (NSInteger)lista.count ? ZPChaveDaLinha(lista[self.currentTrackIndex]) : nil;
+    NSArray<NSString *> *linhas = emCurso ? [@[emCurso] arrayByAddingObjectsFromArray:marcadas] : marcadas;
+    NSString *ficheiro = [NSTemporaryDirectory() stringByAppendingPathComponent:[NSString stringWithFormat:@"tocaTintas-curar-%@.txt", NSUUID.UUID.UUIDString]];
+    if (![[linhas componentsJoinedByString:@"\n"] writeToFile:ficheiro atomically:YES encoding:NSUTF8StringEncoding error:NULL]) { if (pedida) NSBeep(); return; }
+    NSTask *task = [[NSTask alloc] init];
+    task.executableURL = genio;
+    task.arguments = emCurso ? @[@"curar", pasta, ficheiro, @"--fixa"] : @[@"curar", pasta, ficheiro];
+    NSPipe *saida = [NSPipe pipe];
+    task.standardInput = [NSFileHandle fileHandleWithNullDevice];
+    task.standardOutput = saida;
+    task.standardError = [NSFileHandle fileHandleWithNullDevice];
+    NSError *erro = nil;
+    if (![task launchAndReturnError:&erro]) {
+        [[NSFileManager defaultManager] removeItemAtPath:ficheiro error:NULL];
+        NSLog(@"[Génio] %@", erro.localizedDescription);
+        if (pedida) NSBeep();
+        return;
+    }
+    self.curaTask = task;
+    const BOOL eraEstacao = [self haEstacaoCorrente];
+    const id marca = eraEstacao ? (id)self.estacaoInfo : (id)self.listaDoCiclo;   // a mesma estação, ou a mesma lista
+    const NSUInteger ciclo = self.cicloDaFilaActual;
+    __weak typeof(self) fraco = self;
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        NSData *dados = [saida.fileHandleForReading readDataToEndOfFile];
+        [task waitUntilExit];
+        [[NSFileManager defaultManager] removeItemAtPath:ficheiro error:NULL];
+        NSMutableArray<NSString *> *ordem = [NSMutableArray array];
+        for (NSString *l in [[[NSString alloc] initWithData:dados encoding:NSUTF8StringEncoding] componentsSeparatedByString:@"\n"]) if (l.length) [ordem addObject:l];
+        dispatch_async(dispatch_get_main_queue(), ^{
+            __strong typeof(fraco) forte = fraco;
+            if (!forte) return;
+            if (forte.curaTask == task) forte.curaTask = nil;
+            if (task.terminationReason == NSTaskTerminationReasonUncaughtSignal && forte.isRecording) return;   // parou-a uma gravação
+            if (task.terminationReason != NSTaskTerminationReasonExit || task.terminationStatus != 0 || ![[NSSet setWithArray:ordem] isEqualToSet:[NSSet setWithArray:linhas]]) {
+                NSLog(@"[Génio] curar saiu com %d, %lu de %lu faixas", task.terminationStatus, (unsigned long)ordem.count, (unsigned long)linhas.count);
+                if (pedida) [forte avisarDaEstacao:NSLocalizedString(@"curated_failed", @"A Joana não conseguiu pôr esta lista por ordem.") pormenor:@""];
+                return;
+            }
+            // Entretanto passou-se a outra lista, a outra estação ou a outra volta.
+            if (![forte haFilaParaCurar] || [forte haEstacaoCorrente] != eraEstacao || forte.cicloDaFilaActual != ciclo
+                || (eraEstacao ? (id)forte.estacaoInfo : (id)forte.listaDoCiclo) != marca) return;
+            if (emCurso) [ordem removeObject:emCurso];
+            [ordem addObjectsFromArray:fora];
+            // As que já tocaram entretanto, estas ignoram-nas.
+            if (eraEstacao) {
+                [forte filaDaEstacaoPassaASer:ordem desmarcadas:[forte.estacaoDesmarcadas copy] ?: [NSSet set] subiu:nil desceu:nil];
+                forte.estacaoCurada = YES;
+            } else {
+                [forte filaDaListaPassaASer:ordem desmarcadas:[forte.listaDesmarcadas copy] ?: [NSSet set]];
+                forte.listaCurada = YES;
+            }
+            if (pedida) [forte mostrarDescobertas:nil];
+        });
+    });
 }
 
 // A linha que está a tocar, como as listas a escrevem; nil se nada toca.
@@ -6514,37 +6595,17 @@ static void ZPLembrar(NSString *gesto, NSString *faixa, NSString *lista, double 
 
 - (void)encherOMenuDoGenio {
     [self.menuDoGenio removeAllItems];
-    NSData *dados = [NSData dataWithContentsOfURL:[ZPPastaDoGenio() URLByAppendingPathComponent:@"propostas.json"]];
-    id propostas = dados ? [NSJSONSerialization JSONObjectWithData:dados options:0 error:NULL] : nil;
-    for (NSDictionary *p in [propostas isKindOfClass:[NSArray class]] ? propostas : @[]) {
-        NSMenuItem *item = [[NSMenuItem alloc] initWithTitle:p[@"nome"] ?: @"" action:@selector(tocarProposta:) keyEquivalent:@""];
-        item.target = self;
-        item.representedObject = p;
-        // Por baixo do nome, só a primeira frase, cortada se for comprida; o resto vê-se com o rato parado.
-        NSString *porque = p[@"porque"] ?: @"";
-        const NSRange fim = [porque rangeOfString:@"\\.\\s" options:NSRegularExpressionSearch];
-        NSString *primeira = fim.location == NSNotFound ? porque : [porque substringToIndex:fim.location + 1];
-        if (primeira.length > 90) primeira = [[primeira substringWithRange:[primeira rangeOfComposedCharacterSequencesForRange:NSMakeRange(0, 88)]] stringByAppendingString:@"…"];
-        item.subtitle = primeira;
-        NSMutableArray<NSString *> *linhas = [NSMutableArray arrayWithObjects:porque, @"", nil];
-        for (NSDictionary *f in p[@"faixas"]) [linhas addObject:[NSString stringWithFormat:@"%@ — %@", f[@"artista"], f[@"titulo"]]];
-        if ([p[@"catalogo"] count]) {
-            [linhas addObject:[@"\n" stringByAppendingString:NSLocalizedString(@"genius_catalogue", @"Do catálogo, para descobrir:")]];
-            for (NSDictionary *f in p[@"catalogo"]) [linhas addObject:[NSString stringWithFormat:@"%@ — %@", f[@"artista"], f[@"titulo"]]];
-        }
-        item.toolTip = [linhas componentsJoinedByString:@"\n"];
-        [self.menuDoGenio addItem:item];
-    }
-    if (self.menuDoGenio.numberOfItems) [self.menuDoGenio addItem:[NSMenuItem separatorItem]];
+    NSMenuItem *curada = [[NSMenuItem alloc] initWithTitle:self.curaTask ? NSLocalizedString(@"curated_working", @"A pôr por ordem…")
+                                                                          : NSLocalizedString(@"curated_menu", @"Estação curada")
+                                                    action:self.curaTask || self.isRecording ? NULL : @selector(estacaoCurada:) keyEquivalent:@""];
+    curada.target = self;
+    curada.subtitle = self.curaTask ? nil : [self haEstacaoCorrente] ? self.estacaoNome : [self haFilaParaCurar] ? self.listaNome : NSLocalizedString(@"curated_pick", @"Escolher uma lista…");
+    [self.menuDoGenio addItem:curada];
+    [self.menuDoGenio addItem:[NSMenuItem separatorItem]];
     NSMenuItem *falar = [[NSMenuItem alloc] initWithTitle:NSLocalizedString(@"talk_menu", @"Falar com a Joana…")
                                                    action:self.isRecording ? NULL : @selector(falarComAJoana:) keyEquivalent:@""];
     falar.target = self;
     [self.menuDoGenio addItem:falar];
-    NSMenuItem *outras = [[NSMenuItem alloc] initWithTitle:self.genioTask ? NSLocalizedString(@"genius_thinking", @"A pensar…")
-                                                                          : NSLocalizedString(@"genius_again", @"Pedir outras")
-                                                    action:self.genioTask || self.isRecording ? NULL : @selector(pedirOutrasAoGenio:) keyEquivalent:@""];
-    outras.target = self;
-    [self.menuDoGenio addItem:outras];
     [self.menuDoGenio addItem:[NSMenuItem separatorItem]];
     NSMenuItem *ensinar = [[NSMenuItem alloc] initWithTitle:self.licaoTask ? NSLocalizedString(@"genius_reading", @"A Joana está a ler…")
                                                                            : NSLocalizedString(@"genius_teach", @"Ensinar à Joana a página do Safari")
@@ -6686,16 +6747,6 @@ static NSArray<NSString *> *ZPAbaDoSafari(NSInteger *erroDado) {
         }
         [fm removeItemAtPath:ficheiro error:NULL];
     }];
-}
-
-- (void)pedirOutrasAoGenio:(id)sender { [self chamarOGenio:YES]; }
-
-- (void)tocarProposta:(NSMenuItem *)item {
-    NSDictionary *proposta = item.representedObject;
-    NSString *ficheiro = proposta[@"ficheiro"];
-    if (![[NSFileManager defaultManager] fileExistsAtPath:ficheiro ?: @""]) { NSBeep(); return; }
-    [self loadM3UPlaylist:[NSURL fileURLWithPath:ficheiro]];
-    [self dizer:[NSString stringWithFormat:@"%@. %@", item.title, [proposta[@"porque"] ?: @"" stringByReplacingOccurrencesOfString:@"\n— Joana" withString:@""]]];
 }
 
 // Um WAV de 16 bits em memória, com as tramas já aos pares.
