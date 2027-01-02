@@ -18,6 +18,8 @@ extension Cerebro {
         let dita = raras(resposta), n = lidas.map { dita.intersection(raras($0.1)).count }, melhor = n.max() ?? 0
         fontes = []
         for (k, l) in lidas.enumerated() where n[k] >= 2 && 2 * n[k] >= melhor && !fontes.contains(l.0) { fontes.append(l.0) }
+        // Um artigo em inglês não partilha palavras com a resposta; se mais nada a explica, foi ele.
+        if fontes.isEmpty, let w = lidas.first(where: { $0.0.hasSuffix("na Wikipédia") }) { fontes = [w.0] }
     }
 
     func abrirEstante() {

@@ -241,6 +241,7 @@ func noPortuguesDoZP(_ t: String) -> String {
     var cancoesVistas: [String: Bool] = [:]
     var conferidas = Set<String>()
     var ultimaPergunta = ""   // por extenso, para quando ele se queixar de que ficou sem resposta
+    var ultimoPedido = Date.distantPast   // à Wikipédia (wikipedia.swift)
     var melhorUtilidade = 0   // da última procura nos livros, de 0 a 3, segundo o Gemma
     // O que se pediu ao modelo para a última resposta: com a nota que o ZP lhe der, é
     // um exemplo para um treino futuro dos modelos. Fica só neste Mac.
@@ -439,6 +440,8 @@ func noPortuguesDoZP(_ t: String) -> String {
         var n = 0; memoria.faz("SELECT COUNT(*) FROM perguntas WHERE resposta IS NULL") { n = Int(sqlite3_column_int($0, 0)) }
         print(String(format: "estudar: %d perguntas por fazer, em %.0f s", n, Date().timeIntervalSince(t0)))
         arrumarPerguntas(quantas: 20)
+        fflush(stdout)
+        if !provar { await percorrerWikipedia(limite: Date() + 900, quantos: 60) }
         return 0
     }
 

@@ -95,7 +95,19 @@ extension Cerebro {
     // MARK: A leitura
 
     // Procura e lê. Se nenhuma passagem responder em cheio, pergunta-se o que falta e procura outra vez.
+    // Primeiro os livros; a Wikipédia vem quando eles não chegam. De que ano é um disco, sabe-o ela logo.
     func investigar(_ pergunta: String, _ nomes: [String], gente: [String]) async -> [String] {
+        let deDiscos = Self.perguntaPorDiscos(pergunta)
+        let antes = deDiscos ? await daWikipedia(pergunta) : (certo: false, lido: [])
+        if antes.certo { return antes.lido }
+        let l = await investigarLivros(pergunta, nomes, gente: gente)
+        // De datas, ouvem-se as duas partes: um livro da estante dá a Amália nascida em 1923, e a Wikipédia em 1920 (2027-01-02).
+        let deDatas = pergunta.range(of: "\\b(ano|anos|data|datas|quando|idade|nasc\\p{L}*|morr\\p{L}*|fale[cs]\\p{L}*)\\b", options: [.regularExpression, .caseInsensitive]) != nil
+        if melhorUtilidade >= 3, !deDatas || !antes.lido.isEmpty { return Array((l + antes.lido).prefix(8)) }
+        let w = deDiscos ? antes.lido : await daWikipedia(pergunta).lido
+        return Array((l.prefix(w.isEmpty ? 7 : 4) + w).prefix(8))
+    }
+    func investigarLivros(_ pergunta: String, _ nomes: [String], gente: [String]) async -> [String] {
         let lido = await lidoSobre(pergunta, nomes, gente: gente)
         if fala.encefalo == nil || melhorUtilidade >= 3 || lido.isEmpty && nomes.isEmpty && gente.isEmpty { return lido }
         let r = await fala.responder(["Pergunta: «\(pergunta)»\n\nO que já encontrei:\n" + (lido.isEmpty ? "nada" : lido.map { String($0.prefix(350)) }.joined(separator: "\n- "))], """
@@ -285,7 +297,8 @@ extension Cerebro {
         func comLeituras() { notas = soNotas
         if !outros.isEmpty, lido.isEmpty, t.especie == .pergunta { notas += "\nNão tens nada sobre \(enumerar(outros)): se não o souberes ao certo, diz-lhe simplesmente que não sabes, e não fales de outra coisa." }
         if !lido.isEmpty { notas += "\n\nDo que leste, e que pode ou não responder:\n- " + lido.joined(separator: "\n- ") }
-        if lido.contains(where: { $0.hasPrefix("[") }) { notas += Self.epocas }
+        if lido.contains(where: { $0.hasPrefix("[") && !$0.hasPrefix("[Wikipédia") }) { notas += Self.epocas }
+        if lido.contains(where: { $0.hasPrefix("[Wikipédia") }) { notas += "\nA Wikipédia vale menos do que o que o ZP te ensinou e do que os livros: se os contradisser, sobretudo num ano, não escolhas calada: dá as duas versões, e diz que não concordam. Não a nomeies, a não ser que ele pergunte." }
         }
         comLeituras()
         prova("SABE:\n- " + factos.map { String($0.prefix(260)) }.joined(separator: "\n- ") + "\nLEU:\n- " + lido.map { String($0.prefix(260)) }.joined(separator: "\n- "))
