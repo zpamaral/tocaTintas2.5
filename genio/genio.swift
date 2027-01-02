@@ -97,8 +97,8 @@ func chaveDoTitulo(_ t: String) -> String {
 }
 
 let args = CommandLine.arguments
-guard args.count >= 3, ["curar", "provar", "aprender", "comparar", "retrato", "estudar", "conversar", "lembrar", "reparar", "estante", "wikipedia"].contains(args[1]) else {
-    aviso("uso: genio curar PASTA LISTA.txt [--fixa] [--medir]\n     genio provar PASTA\n     genio aprender TEXTO --saida LICAO.json [--origem ENDEREÇO]\n     genio comparar PASTA [--titulo T] [--artista A]\n     genio retrato PASTA --genero G | --artista A | --lista L\n     genio estudar PASTA [--minutos N] [--provar]\n     genio conversar PASTA   (JSON, uma linha de cada vez)\n     genio lembrar PASTA FACTOS.json"); exit(2)
+guard args.count >= 3, ["curar", "provar", "aprender", "comparar", "retrato", "estudar", "conversar", "lembrar", "reparar", "estante", "wikipedia", "bibliografias"].contains(args[1]) else {
+    aviso("uso: genio curar PASTA LISTA.txt [--fixa] [--medir]\n     genio provar PASTA\n     genio aprender TEXTO --saida LICAO.json [--origem ENDEREÇO]\n     genio comparar PASTA [--titulo T] [--artista A]\n     genio retrato PASTA --genero G | --artista A | --lista L\n     genio estudar PASTA [--minutos N] [--provar]\n     genio conversar PASTA   (JSON, uma linha de cada vez)\n     genio lembrar PASTA FACTOS.json\n     genio wikipedia PASTA [--artista A] [--quantos N]\n     genio bibliografias PASTA [--para PASTA] [--artigos N] [--quantos N]"); exit(2)
 }
 func opcaoDeTexto(_ n: String) -> String? { args.firstIndex(of: n).flatMap { $0 + 1 < args.count ? args[$0 + 1] : nil } }
 func opcao(_ n: String, _ d: Int) -> Int { args.firstIndex(of: n).flatMap { $0 + 1 < args.count ? Int(args[$0 + 1]) : nil } ?? d }
@@ -107,6 +107,7 @@ let par = opcao("--par", 1)
 if par <= 1 && !["conversar", "curar"].contains(args[1]) { setpriority(PRIO_DARWIN_PROCESS, 0, PRIO_DARWIN_BG) }   // cede a quem toca e a quem grava
 let dados = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appending(path: "tocaTintas")
 let minha = dados.appending(path: "genio")
+if args[1] == "bibliografias" { exit(await bibliografias()) }   // não precisa de música nem de memória
 
 // MARK: - As lições
 

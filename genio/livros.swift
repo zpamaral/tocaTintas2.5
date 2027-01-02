@@ -118,6 +118,7 @@ extension Cerebro {
             let t = Self.titulo(d, u)
             if d.pageCount > maximo { continue }   // os grandes ficam para o estudo
             memoria.faz("INSERT OR IGNORE INTO livros (ficheiro, titulo, paginas) VALUES (?,?,?)", [f, t, d.pageCount])
+            memoria.faz("UPDATE livros SET titulo = ? WHERE ficheiro = ? AND titulo <> ?", [t, f, t])
             var lidas = 0
             memoria.faz("SELECT lidas FROM livros WHERE ficheiro = ?", [f]) { lidas = Int(sqlite3_column_int($0, 0)) }
             let t0 = Date(), de = lidas
@@ -150,11 +151,15 @@ extension Cerebro {
     }
     // O título e o autor que o PDF traz, sem os restos de quem o fez.
     nonisolated static func titulo(_ d: PDFDocument, _ u: URL) -> String {
+        // «Autor, Título (ano)» no nome do ficheiro foi o ZP que o pôs, e ganha ao que vier lá dentro,
+        // onde o «Kind of Blue» do Barrett trazia por título a palavra «title» (2027-01-02).
+        let nome = u.deletingPathExtension().lastPathComponent.precomposedStringWithCanonicalMapping
+        if let m = nome.wholeMatch(of: #/([^,]+), (.+) \((1[5-9]|20)\d\d\)/#) { return "\(m.1.contains(" ") ? "\(m.2), de \(m.1)" : nome)" }
         func limpo(_ a: PDFDocumentAttribute) -> String {
             ((d.documentAttributes?[a] as? String) ?? "").replacingOccurrences(of: "^Microsoft Word - |\\.docx?$|\\.rtf$", with: "", options: .regularExpression).trimmingCharacters(in: .whitespaces)
         }
         let t = limpo(.titleAttribute), a = limpo(.authorAttribute)
-        let titulo = t.count > 3 ? t : u.deletingPathExtension().lastPathComponent.replacingOccurrences(of: "[-_]", with: " ", options: .regularExpression)
+        let titulo = t.count > 3 && !["title", "untitled"].contains(t.lowercased()) ? t : u.deletingPathExtension().lastPathComponent.replacingOccurrences(of: "[-_]", with: " ", options: .regularExpression)
         return titulo + (a.contains(" ") ? ", de \(a)" : "")
     }
     nonisolated static func imagem(_ p: PDFPage) -> CGImage? {

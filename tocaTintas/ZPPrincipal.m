@@ -6538,18 +6538,28 @@ static void ZPLembrar(NSString *gesto, NSString *faixa, NSString *lista, double 
 // páginas deles na Wikipédia, com vagar e sem modelo nenhum. Quando não há mais
 // ninguém por ver, só torna a perguntar no dia seguinte.
 - (void)porAJoanaALerAWikipedia {
-    static NSString *const kTudoLido = @"ZPWikipediaTudoLido";
+    [self mandarAJoanaLer:@[@"wikipedia", [self loadSongsDirectoryPath], @"--quantos", @"20"] registo:@"wikipedia.log" tudoLido:@"ZPWikipediaTudoLido"
+                   depois:^(ZPPrincipal *eu) { [eu porAJoanaALerAsBibliografias]; }];
+}
+
+// A seguir aos artistas, um artigo sobre um estilo e seis das obras que eles citam, se estiverem abertas: vão para genio/livros/Estudo.
+- (void)porAJoanaALerAsBibliografias {
+    if (self.curaTask || self.isRecording || self.conversa.window.visible || self.joana.acordada) return;
+    [self mandarAJoanaLer:@[@"bibliografias", [self loadSongsDirectoryPath], @"--artigos", @"1", @"--quantos", @"6"] registo:@"bibliografias.log" tudoLido:@"ZPBibliografiasTudoLido" depois:nil];
+}
+
+- (void)mandarAJoanaLer:(NSArray<NSString *> *)argumentos registo:(NSString *)nomeDoRegisto tudoLido:(NSString *)kTudoLido depois:(void (^)(ZPPrincipal *eu))depois {
     if (self.genioTask) return;
     NSDate *tudo = [[NSUserDefaults standardUserDefaults] objectForKey:kTudoLido];
-    if ([tudo isKindOfClass:[NSDate class]] && [[NSCalendar currentCalendar] isDateInToday:tudo]) return;
+    if ([tudo isKindOfClass:[NSDate class]] && [[NSCalendar currentCalendar] isDateInToday:tudo]) { if (depois) depois(self); return; }
     NSURL *genio = [[NSBundle mainBundle] URLForResource:@"genio" withExtension:nil];
     if (!genio) return;
-    NSString *registo = [ZPPastaDoGenio() URLByAppendingPathComponent:@"wikipedia.log"].path;
+    NSString *registo = [ZPPastaDoGenio() URLByAppendingPathComponent:nomeDoRegisto].path;
     [[NSFileManager defaultManager] createFileAtPath:registo contents:nil attributes:nil];   // só o da última vez
     NSFileHandle *log = ZPRegistoParaAcrescentar(registo);
     NSTask *task = [[NSTask alloc] init];
     task.executableURL = genio;
-    task.arguments = @[@"wikipedia", [self loadSongsDirectoryPath], @"--quantos", @"20"];
+    task.arguments = argumentos;
     task.standardInput = [NSFileHandle fileHandleWithNullDevice];
     task.standardOutput = log ?: [NSFileHandle fileHandleWithNullDevice];
     task.standardError = log ?: [NSFileHandle fileHandleWithNullDevice];
@@ -6559,6 +6569,7 @@ static void ZPLembrar(NSString *gesto, NSString *faixa, NSString *lista, double 
         dispatch_async(dispatch_get_main_queue(), ^{
             if (fraco.genioTask == acabou) fraco.genioTask = nil;
             if (acabou.terminationReason == NSTaskTerminationReasonExit && acabou.terminationStatus == 3) [[NSUserDefaults standardUserDefaults] setObject:[NSDate date] forKey:kTudoLido];
+            if (acabou.terminationReason == NSTaskTerminationReasonExit && depois && fraco) depois(fraco);
         });
     };
     NSError *erro = nil;
