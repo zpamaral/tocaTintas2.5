@@ -4159,7 +4159,7 @@ static BOOL ZPHaCava(void) { return ZPPgrepDoCava(@"/usr/bin/pgrep", @[]) == 0; 
 
         // 4. Copyright / Credits (Centered)
         NSTextField *creditsLabel = [[NSTextField alloc] initWithFrame:NSMakeRect(0, yOffset + 50, 250, 60)]; // Adjusted width to match the window size
-        [creditsLabel setStringValue:@"© 2026 Zé Pedro do Amaral"];
+        [creditsLabel setStringValue:@"© 2027 Zé Pedro do Amaral"];
         [creditsLabel setBezeled:NO];
         [creditsLabel setDrawsBackground:NO];
         [creditsLabel setEditable:NO];
