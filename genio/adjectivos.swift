@@ -235,34 +235,4 @@ extension Cerebro {
             return p.isFinite && p > Self.kPrevisivel
         }
     }
-    // O límbico quer dizer; isto trava. Primeiro manda-se dizer de outra maneira,
-    // e só depois se corta. Calar-se é melhor do que um lugar-comum.
-    func travar(_ dita: String, ideia: String, frase: String, sabido: String, notas: String, outra: (String) -> String?) -> String {
-        func maus(_ t: String) -> [String] {
-            // O que se conta de um livro não é lugar-comum: cortava-se o que o Pimentel dizia da Severa.
-            var m = notas.contains(Cerebro.epocas) && frase.contains("?") ? [] : lugaresComuns(t, frase: frase, sabido: sabido)
-            for f in bordoes(t, frase: frase, notas: notas) where !m.contains(f) { m.append(f) }
-            for f in Self.frases(t) where !m.contains(f) && adjectivoAbusado(f, sabido: sabido) != nil { m.append(f) }
-            // A resposta a uma pergunta directa é muitas vezes previsível, e está certa:
-            // cortava-se «no soneto de Camões, fado significa destino» (2027-01-01).
-            if frase.contains("?"), frase.range(of: "\\b(quem|quando|onde|porque|porquê|por que|qual|quais|quantos|quantas|o que é|quer dizer|significa)\\b", options: [.regularExpression, .caseInsensitive]) != nil, let f = Self.frases(t).first { m.removeAll { $0 == f } }
-            return m
-        }
-        func sem(_ t: String, _ m: [String]) -> String { Self.frases(t).filter { !m.contains($0) }.joined(separator: " ") }
-        let m = maus(dita)
-        if m.isEmpty { return dita }
-        if getenv("ZP_PROVA") != nil { aviso("TRAVADO: \(m.joined(separator: " ⁄ "))") }
-        var candidatas = [sem(dita, m)]
-        if candidatas[0].count >= 30 { return candidatas[0] }   // o que sobrou basta: repetir custa uns segundos
-        if let n = outra(m.joined(separator: " ")) {
-            let k = maus(n)
-            if k.isEmpty { return n }
-            if getenv("ZP_PROVA") != nil { aviso("TRAVADO outra vez: \(k.joined(separator: " ⁄ "))") }
-            candidatas.append(sem(n, k))
-        }
-        candidatas.append(sem(ideia, maus(ideia)))
-        if let c = candidatas.first(where: { $0.count >= 12 }) { return c }
-        // Não sobrou nada: a mais curta que ela pensou, ou o silêncio de quem ouviu.
-        return frase.hasSuffix("?") ? Self.frases(ideia).first ?? ideia : "Percebido."
-    }
 }

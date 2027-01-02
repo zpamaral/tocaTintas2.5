@@ -6,6 +6,7 @@
 #import <math.h>
 #import "llama/llama.h"
 
+enum { kSequencias = 4 };
 typedef NS_ENUM(NSInteger, ZPMolde) { ZPMoldeChatML, ZPMoldeGemma, ZPMoldeMistral };
 
 static void ZPSoErros(enum ggml_log_level nivel, const char *texto, void *ctx) {
@@ -17,7 +18,11 @@ static void ZPSoErros(enum ggml_log_level nivel, const char *texto, void *ctx) {
     struct llama_context *_ctx;
     const struct llama_vocab *_voc;
     struct llama_batch_ext *_lote;
-    NSMutableData *_tem[2];       // as peças que já estão em cada sequência: 0 a conversa, 1 as impressões
+    // As peças que já estão em cada sequência: a 0 é a conversa, as outras os trabalhos à
+    // parte. São várias para não reler um dossiê inteiro por causa de uma pergunta curta
+    // feita pelo meio: lêem-se umas 500 letras por segundo (2027-01-01).
+    NSMutableData *_tem[kSequencias];
+    NSUInteger _uso[kSequencias], _agora;
     ZPMolde _molde;
     NSSet<NSNumber *> *_sim, *_nao;   // as primeiras peças de «Sim» e de «Não»
 }
@@ -41,10 +46,10 @@ static void ZPSoErros(enum ggml_log_level nivel, const char *texto, void *ctx) {
 
     struct llama_context_params cp = llama_context_default_params();
     cp.n_ctx = contexto; cp.n_batch = 512; cp.n_ubatch = 512; cp.n_threads = 4; cp.n_threads_batch = 4;
-    cp.n_seq_max = 2; cp.kv_unified = true;   // perguntar-lhe uma impressão não lhe faz esquecer a conversa
+    cp.n_seq_max = kSequencias; cp.kv_unified = true;   // perguntar-lhe uma impressão não lhe faz esquecer a conversa
     if (!(_ctx = llama_init_from_model(_modelo, cp))) return nil;
     _lote = llama_batch_ext_init(_ctx);
-    _tem[0] = [NSMutableData data]; _tem[1] = [NSMutableData data];
+    for (int s = 0; s < kSequencias; ++s) _tem[s] = [NSMutableData data];
 
     const char *m = llama_model_chat_template(_modelo, NULL);
     _molde = m && strstr(m, "<|turn>") ? ZPMoldeGemma : m && strstr(m, "[INST]") ? ZPMoldeMistral : ZPMoldeChatML;
@@ -116,6 +121,37 @@ static void ZPSoErros(enum ggml_log_level nivel, const char *texto, void *ctx) {
 
 #pragma mark Ler
 
+- (void)esquecer {
+    llama_memory_clear(llama_get_memory(_ctx), true);
+    for (int s = 0; s < kSequencias; ++s) _tem[s].length = 0;
+}
+
+- (NSUInteger)ocupadas {
+    NSUInteger n = 0;
+    for (int s = 0; s < kSequencias; ++s) n += _tem[s].length / sizeof(llama_token);
+    return n;
+}
+
+static NSUInteger ZPIguais(NSData *a, NSData *b) {
+    const llama_token *x = a.bytes, *y = b.bytes;
+    const NSUInteger n = MIN(a.length, b.length) / sizeof *x;
+    NSUInteger k = 0;
+    while (k < n && x[k] == y[k]) ++k;
+    return k;
+}
+
+// Para um trabalho à parte: a sequência que já leu o mesmo princípio, ou a que não se usa há mais tempo.
+- (llama_seq_id)lugarPara:(NSData *)pecas {
+    llama_seq_id velha = 1, melhor = 0;
+    NSUInteger mais = 0;
+    for (llama_seq_id s = 1; s < kSequencias; ++s) {
+        const NSUInteger k = ZPIguais(pecas, _tem[s]);
+        if (k >= 32 && 2 * k * sizeof(llama_token) >= _tem[s].length && k > mais) { mais = k; melhor = s; }
+        if (_uso[s] < _uso[velha]) velha = s;
+    }
+    return melhor ?: velha;
+}
+
 - (BOOL)entrar:(NSData *)pecas desde:(NSUInteger)de em:(llama_seq_id)seq {
     const llama_token *t = pecas.bytes;
     const NSUInteger total = pecas.length / sizeof *t, cabe = llama_n_batch(_ctx);
@@ -130,8 +166,7 @@ static void ZPSoErros(enum ggml_log_level nivel, const char *texto, void *ctx) {
         }
         llama_batch_ext_set_output_logits(_lote, (int32_t)n - 1, true);
         if (llama_process(_ctx, LLAMA_PROCESS_TYPE_DECODE, _lote) != 0) {
-            llama_memory_clear(llama_get_memory(_ctx), true);
-            _tem[0].length = _tem[1].length = 0;
+            [self esquecer];
             return NO;
         }
     }
@@ -140,14 +175,18 @@ static void ZPSoErros(enum ggml_log_level nivel, const char *texto, void *ctx) {
 
 // Lê o pedido, aproveitando o princípio que já lá estiver (as instruções).
 - (BOOL)ler:(NSMutableData *)pecas em:(llama_seq_id)seq {
-    const llama_token *novo = pecas.bytes, *velho = _tem[seq].bytes;
-    const NSUInteger n = pecas.length / sizeof *novo, m = _tem[seq].length / sizeof *velho;
-    const NSUInteger outra = _tem[1 - seq].length / sizeof *novo, cabe = llama_n_ctx(_ctx);
+    const NSUInteger n = pecas.length / sizeof(llama_token), cabe = llama_n_ctx(_ctx);
     if (!n || n + 8 > cabe) return NO;
-    NSUInteger igual = 0;
-    while (igual < m && igual + 1 < n && velho[igual] == novo[igual]) ++igual;
+    _uso[seq] = ++_agora;
+    NSUInteger igual = MIN(ZPIguais(pecas, _tem[seq]), n - 1);
     llama_memory_t memoria = llama_get_memory(_ctx);
-    if (n + outra + 512 > cabe) { llama_memory_seq_rm(memoria, 1 - seq, -1, -1); _tem[1 - seq].length = 0; }
+    // Se não couber, esquece-se primeiro o que não se usa há mais tempo.
+    while (n + 512 + self.ocupadas - _tem[seq].length / sizeof(llama_token) > cabe) {
+        llama_seq_id fora = -1;
+        for (llama_seq_id s = 0; s < kSequencias; ++s) if (s != seq && _tem[s].length && (fora < 0 || _uso[s] < _uso[fora])) fora = s;
+        if (fora < 0) break;
+        llama_memory_seq_rm(memoria, fora, -1, -1); _tem[fora].length = 0;
+    }
     if (!igual || !llama_memory_seq_rm(memoria, seq, (llama_pos)igual, -1)) { llama_memory_seq_rm(memoria, seq, -1, -1); igual = 0; }
     if (![self entrar:pecas desde:igual em:seq]) return NO;
     _tem[seq] = pecas;
@@ -158,7 +197,8 @@ static void ZPSoErros(enum ggml_log_level nivel, const char *texto, void *ctx) {
 
 - (double)impressaoDe:(NSString *)pergunta sistema:(NSString *)sistema {
     if (!_sim.count || !_nao.count) return NAN;
-    if (![self ler:[self pecasDe:[self moldar:@[ pergunta ] sistema:sistema] inicio:YES] em:1]) return NAN;
+    NSMutableData *pedido = [self pecasDe:[self moldar:@[ pergunta ] sistema:sistema] inicio:YES];
+    if (![self ler:pedido em:[self lugarPara:pedido]]) return NAN;
     const float *l = llama_get_logits_ith(_ctx, -1);
     if (!l) return NAN;
     double maior = -DBL_MAX, s = 0, n = 0;
@@ -173,8 +213,10 @@ static void ZPSoErros(enum ggml_log_level nivel, const char *texto, void *ctx) {
     NSData *t = [self pecasDe:texto inicio:NO];
     const llama_token *p = t.bytes;
     const int n = (int)MIN(t.length / sizeof *p, llama_n_batch(_ctx));
-    if (n < 2 || ![self ler:[self pecasDe:[self moldar:falas sistema:sistema] inicio:YES] em:1]) return NAN;
-    const llama_pos de = (llama_pos)(_tem[1].length / sizeof *p);
+    NSMutableData *pedido = [self pecasDe:[self moldar:falas sistema:sistema] inicio:YES];
+    const llama_seq_id seq = [self lugarPara:pedido];
+    if (n < 2 || ![self ler:pedido em:seq]) return NAN;
+    const llama_pos de = (llama_pos)(_tem[seq].length / sizeof *p);
     const int voc = llama_vocab_n_tokens(_voc);
     double soma = 0;
     double (^log_p)(const float *, llama_token) = ^double(const float *l, llama_token x) {
@@ -187,23 +229,24 @@ static void ZPSoErros(enum ggml_log_level nivel, const char *texto, void *ctx) {
     soma += log_p(l, p[0]);
     llama_batch_ext_clear(_lote);
     for (int k = 0; k + 1 < n; ++k) {
-        const int32_t x = llama_batch_ext_add_token(_lote, 1, p[k]);
+        const int32_t x = llama_batch_ext_add_token(_lote, seq, p[k]);
         if (x < 0) return NAN;
         const llama_pos onde = de + k;
         llama_batch_ext_set_pos(_lote, x, &onde);
         llama_batch_ext_set_output_logits(_lote, x, true);
     }
     const BOOL leu = llama_process(_ctx, LLAMA_PROCESS_TYPE_DECODE, _lote) == 0;
-    if (!leu) { llama_memory_clear(llama_get_memory(_ctx), true); _tem[0].length = _tem[1].length = 0; return NAN; }
+    if (!leu) { [self esquecer]; return NAN; }
     for (int k = 0; k + 1 < n; ++k) { if (!(l = llama_get_logits_ith(_ctx, k))) { soma = NAN; break; } soma += log_p(l, p[k + 1]); }
-    llama_memory_seq_rm(llama_get_memory(_ctx), 1, de, -1);   // fica só o pedido, para a frase seguinte
+    llama_memory_seq_rm(llama_get_memory(_ctx), seq, de, -1);   // fica só o pedido, para a frase seguinte
     return soma / n;
 }
 
 - (nullable NSString *)responderA:(NSArray<NSString *> *)falas sistema:(NSString *)sistema temperatura:(float)temperatura
                           semente:(uint32_t)semente maximo:(int)maximo bocado:(nullable BOOL (^)(NSString *))bocado {
-    const llama_seq_id seq = self.aParte ? 1 : 0;
-    if (![self ler:[self pecasDe:[self moldar:falas sistema:sistema] inicio:YES] em:seq]) return nil;
+    NSMutableData *pedido = [self pecasDe:[self moldar:falas sistema:sistema] inicio:YES];
+    const llama_seq_id seq = self.aParte ? [self lugarPara:pedido] : 0;
+    if (![self ler:pedido em:seq]) return nil;
     struct llama_sampler *escolha = llama_sampler_chain_init(llama_sampler_chain_default_params());
     if (temperatura > 0) {
         llama_sampler_chain_add(escolha, llama_sampler_init_min_p(0.08f, 1));
@@ -214,7 +257,7 @@ static void ZPSoErros(enum ggml_log_level nivel, const char *texto, void *ctx) {
     }
     NSMutableString *resposta = [NSMutableString string];
     NSMutableData *meio = [NSMutableData data];   // um carácter UTF-8 que ainda não acabou
-    for (int i = 0; i < maximo && (_tem[0].length + _tem[1].length) / sizeof(llama_token) + 1 < llama_n_ctx(_ctx); ++i) {
+    for (int i = 0; i < maximo && self.ocupadas + 1 < llama_n_ctx(_ctx); ++i) {
         const llama_token t = llama_sampler_sample(escolha, _ctx, -1);
         if (llama_vocab_is_eog(_voc, t)) break;
         char b[256];

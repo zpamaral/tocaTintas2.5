@@ -96,7 +96,7 @@ func porQuem(_ i: Int) -> String { M[i].artista.replacingOccurrences(of: ", ", w
         let pastaDosModelos = dados.appending(path: "Modelos")
         let ha = ((try? FileManager.default.contentsOfDirectory(atPath: pastaDosModelos.path)) ?? []).filter { $0.hasSuffix(".gguf") }.sorted()
         let qual = ha.first { $0.lowercased().hasPrefix("gemma-4") } ?? ha.first
-        return pesado ? qual.flatMap { ZPEncefalo(modelo: pastaDosModelos.appending(path: $0).path, contexto: 8192) } : nil
+        return pesado ? qual.flatMap { ZPEncefalo(modelo: pastaDosModelos.appending(path: $0).path, contexto: 12288) } : nil
     }()
     // A área da fala: o AMALIA, treinado em português europeu. O encéfalo pensa;
     // ele diz-lhe as ideias à sua maneira, mais curtas e mais vivas. Como revisor
@@ -121,7 +121,7 @@ func porQuem(_ i: Int) -> String { M[i].artista.replacingOccurrences(of: ", ", w
         var sabe = (notas + lido).joined(separator: "\n- ")
         sabe = sabe.isEmpty ? "Não tens notas sobre isto." : "\n- " + String(sabe.prefix(8000))
         let conversa = antes.suffix(2).map { String($0.prefix(500)) }
-        let pedido = (conversa.count == 2 ? "Antes, o ZP disse: «\(conversa[0])» e tu respondeste: «\(conversa[1])»\n" : "") + "O ZP disse: «\(frase.prefix(1200))»\nO que sabes: \(sabe)\nO que pensas: \(ideia)\n" + (sem.isEmpty ? "" : "Não digas isto, que se diria de qualquer fadista: «\(sem)» Diz só o que é particular a este caso, mesmo que seja pouco.\n") + "\nA tua resposta ao ZP:"
+        let pedido = (conversa.count == 2 ? "Antes, o ZP disse: «\(conversa[0])» e tu respondeste: «\(conversa[1])»\n" : "") + "O ZP disse: «\(frase.prefix(1200))»\nO que sabes: \(sabe)\nO que pensas: \(ideia)\n" + (sem.isEmpty ? "" : "Já o disseste, e devolveram-to com este reparo: \(sem). Di-lo outra vez, só com o que pensas, sem acrescentar nada.\n") + "\nA tua resposta ao ZP:"
         let t0 = Date()
         guard var n = l.responder(a: [pedido], sistema: sistema, temperatura: 0, semente: 1, maximo: 160, bocado: nil)?.trimmingCharacters(in: .whitespacesAndNewlines) else { return ideia }
         if n.hasPrefix("«"), n.hasSuffix("»"), n.filter({ $0 == "«" }).count == 1 { n = String(n.dropFirst().dropLast()) }
@@ -238,6 +238,10 @@ func noPortuguesDoZP(_ t: String) -> String {
     var fio = ""
     func porFio(_ sujeito: String) { if let i = daCancao[sujeito]?.first { fio = "«\(semParenteses(M[i].titulo))», por \(porQuem(i))" } }
     var lidas: [(String, String)] = []
+    var cancoesVistas: [String: Bool] = [:]
+    var conferidas = Set<String>()
+    var ultimaPergunta = ""   // por extenso, para quando ele se queixar de que ficou sem resposta
+    var melhorUtilidade = 0   // da última procura nos livros, de 0 a 3, segundo o Gemma
     // O que se pediu ao modelo para a última resposta: com a nota que o ZP lhe der, é
     // um exemplo para um treino futuro dos modelos. Fica só neste Mac.
     var paraTreino: (sistema: String, pedido: String)?
@@ -567,6 +571,17 @@ func noPortuguesDoZP(_ t: String) -> String {
         }
         return Array(l.prefix(3))
     }
+    // «A Severa morava na Rua do Capelão»: aqui é a rua, e não a canção da Fernanda Maria.
+    // Medido com dezasseis frases: o Gemma acerta em quinze (2027-01-01).
+    func eCancao(_ titulo: String, _ frase: String) -> Bool {
+        if semModelos || palavrasEntreAspas(frase).contains(palavras(titulo)) { return true }
+        if let v = cancoesVistas[frase + "|" + titulo] { return v }
+        let p = "Frase, numa conversa sobre música: «\(frase.prefix(600))»\n\nNesta frase, «\(titulo)» é "
+        let v = fala.encefalo == nil || fala.peso(p + "o título de uma música?") > 0 || fala.peso(p + "outra coisa que não uma música: um sítio, uma pessoa, um objecto, uma época ou um sentimento?") < -0.5
+        if !v { prova("NÃO É CANÇÃO: \(titulo)") }
+        cancoesVistas[frase + "|" + titulo] = v
+        return v
+    }
     func mencoes(_ frase: String) -> (musicas: [[Int]], artistas: [(String, [Int])]) {
         let crus = frase.split { !$0.isLetter && !$0.isNumber }.map(String.init), p = crus.map { palavras($0) }
         var usadas = Set<Int>(), ms: [[Int]] = [], as_: [(String, [Int])] = []
@@ -588,6 +603,7 @@ func noPortuguesDoZP(_ t: String) -> String {
         }
         // Com o artista à vista, o título é o dele.
         let deles = Set(as_.flatMap(\.1))
+        ms.removeAll { !eCancao(semParenteses(M[$0[0]].titulo), frase) }
         return (Array(ms.prefix(4)).map { let d = $0.filter(deles.contains); return d.isEmpty ? $0 : d }.filter { m in   // o «Ascension» do Coltrane não é o dos Dead Can Dance
             deles.isEmpty || deles.contains(m[0]) || palavras(M[m[0]].titulo).contains(" ") || m.contains { i in M[i].genero.isEmpty || deles.contains { M[$0].genero == M[i].genero } }
         }, Array(as_.prefix(3)))
@@ -668,19 +684,14 @@ func noPortuguesDoZP(_ t: String) -> String {
 
     // O que ele ensina guarda-se com as palavras dele; e, se disser que duas
     // canções têm a mesma música, a melodia fica ligada.
-    func aprender(_ frase: String, _ ms: [[Int]], _ as_: [(String, [Int])]) -> Bool {
-        if frase.trimmingCharacters(in: .whitespaces).hasSuffix("?") || frase.count < 12 { return false }
-        let deQuemSeTrata = frase.range(of: "\\b(chamava|chamavam|alcunha|nome|nomes|ofício|profissão)\\b", options: [.regularExpression, .caseInsensitive]) != nil && !(as_.isEmpty && gente(frase, mencoes(frase)).isEmpty)
-        // Dizer uma coisa de alguém é ensiná-la: «O Marceneiro trabalhou nos estaleiros» não se discute.
-        let afirma = !(ms.isEmpty && as_.isEmpty && gente(frase, mencoes(frase)).isEmpty) && !frase.contains("?")
-            && frase.range(of: "^\\s*(e |então |olha,? |joana,? )*(olá|bom dia|boa (tarde|noite)|obrigad|fala|conta|diz|explica|descreve|mostra|compara|gostava|queria|quero|podes|podias|sabes|achas|vamos|até )", options: [.regularExpression, .caseInsensitive]) == nil
-            && frase.split(separator: " ").count >= 4
-        guard deQuemSeTrata || afirma || fala.sim("Um ouvinte disse isto à amiga com quem fala de música: «\(frase)». Está a afirmar, a explicar ou a corrigir alguma coisa sobre música, sobre quem a fez ou porque se chamava assim, ou sobre o gosto dele, que ela deva recordar? Um pedido, uma pergunta ou um cumprimento não contam.") else { return false }
+    // Que é uma lição, já o disse a triagem. `sobre` é a fala por extenso: «ela» já vem com nome.
+    func aprender(_ frase: String, sobre: String) {
+        let (ms, as_) = mencoes(sobre)
         var sujeitos = ms.map { cancao($0[0]) } + as_.filter { a in !ms.contains { m in a.1.contains(m[0]) } }.map { simples($0.0) }
-        let dita = " " + palavras(frase) + " "
+        let dita = " " + palavras(sobre) + " "
         for n in Set(memoria.factos("relacao = 'melodia'").map(\.objecto)) where dita.contains(" fado " + palavras(n) + " ") { sujeitos.append("fado|" + simples(n)) }
         // Quem não está na fonoteca também tem ficha: «Severa era nome, não era feitio».
-        let deles = gente(frase, mencoes(frase)), nomes = Set(deles.flatMap { palavras($0).split(separator: " ").map(String.init) })
+        let deles = gente(sobre, (ms, as_)), nomes = Set(deles.flatMap { palavras($0).split(separator: " ").map(String.init) })
         for (n, _) in as_ where !nomes.isDisjoint(with: palavras(n).split(separator: " ").map(String.init)) { sujeitos.removeAll { $0 == simples(n) } }   // a Maria Severa não é a Fernanda Maria
         for n in deles { sujeitos.append("pessoa|" + palavras(n)) }
         for s in sujeitos.isEmpty ? ["geral"] : sujeitos { memoria.guardar(s, "nota", frase, "zp") }
@@ -688,7 +699,6 @@ func noPortuguesDoZP(_ t: String) -> String {
             let (a, b) = (ms[0][0], ms[1][0]), nome = melodiaDe(a) ?? melodiaDe(b) ?? "«\(semParenteses(M[dita.contains(" do " + palavras(semParenteses(M[b].titulo))) ? b : a].titulo))»"
             memoria.guardar(cancao(a), "melodia", nome, "zp"); memoria.guardar(cancao(b), "melodia", nome, "zp")
         }
-        return true
     }
 
     // Uma lista pedida na conversa: a família, os artistas ou o que soar perto.
@@ -725,7 +735,7 @@ func noPortuguesDoZP(_ t: String) -> String {
         Do fado sabes isto: há estruturas melódicas estabelecidas (a que se chama fado tradicional, mas o ZP evita a palavra, porque fixa demasiado o género: evita-a também), sem refrão, em que cada fadista canta as letras que quiser e estila à sua maneira; \
         o fado-canção tem música própria para uma letra e, quase sempre, refrão. O Menor, o Corrido e o Mouraria são os mais antigos.
         Quem canta não é quem escreveu: «por Fulano» diz o intérprete. Compositor e letrista são outros nomes, e só os sabes se uma nota ou uma leitura os disser; se ele pedir autores, dá a música e a letra de cada tema e diz quem o canta. \
-        Não lhe dês razão por cortesia, nem lhe atribuas opiniões que ele não deu. Se te perguntam quantos ou quais, responde primeiro a isso.
+        Não lhe dês razão por cortesia, nem lhe atribuas opiniões que ele não deu. Se te perguntam quantos ou quais, conta-os primeiro um a um, pelo nome, sem contares o mesmo duas vezes, e responde logo a isso, dizendo-os a todos.
         Com a fala dele podem vir notas tuas, escritas como lhas dirias: nelas «tu» é ele e «eu» és tu. São certas. Usa só as que vierem a propósito, \
         por palavras tuas, e não digas de onde vêm nem que foi ele que tas ensinou, a menos que ele to pergunte.
         Tens gosto e opinião próprios, e é disso que ele gosta: arrisca uma ideia, uma imagem, um caminho de audição, um disco conhecido que venha a propósito. \
@@ -738,12 +748,13 @@ func noPortuguesDoZP(_ t: String) -> String {
         """
     // As frases que afirmam o que ninguém lhe deu, e em que ela própria não acredita.
     func duvidosas(_ t: String, _ contexto: String) -> [String] {
-        let sabe = " " + palavras(contexto) + " "
+        // Também na forma por que se procura nos livros: «Marquez», em 1903, é o «Marquês» dela.
+        let sabe = " " + palavras(contexto) + " " + palavras(Self.forma(contexto)) + " "
         var frases: [String] = []
         t.enumerateSubstrings(in: t.startIndex..., options: .bySentences) { s, _, _, _ in if let s { frases.append(s) } }
         return frases.filter { f in
             let p = f.split { !$0.isLetter && !$0.isNumber }.map(String.init)
-            let novas = p.enumerated().filter { k, w in (w.contains(where: \.isNumber) || (k > 0 && w.first!.isUppercase && w.count > 2)) && !sabe.contains(" " + palavras(w) + " ") }
+            let novas = p.enumerated().filter { k, w in (w.contains(where: \.isNumber) || (k > 0 && w.first!.isUppercase && w.count > 2)) && !sabe.contains(" " + palavras(w) + " ") && !sabe.contains(" " + palavras(Self.forma(w)) + " ") }
             if novas.isEmpty || f.range(of: "não sei|não faço ideia|não tenho a certeza|palpite|não conheço", options: [.regularExpression, .caseInsensitive]) != nil { return false }
             return (fala.impressao(f.trimmingCharacters(in: .whitespacesAndNewlines)) ?? -1) < 0.3
         }
@@ -761,13 +772,10 @@ func noPortuguesDoZP(_ t: String) -> String {
         return ["aprendeu": true, "fim": (fica.isEmpty ? "Já o guardei." : fica) + recibo]
     }
     static func resumo(_ t: String) -> String { t.count > kComprido ? "(Mostrei-te um texto: «\(t.prefix(160))…»)" : t }
-    static let queixas = "\\b((eu )?(já )?(to |te |t[oa]s? )(ensinei|disse|expliquei|mostrei|respondi)|(ensinei|disse|expliquei|mostrei)-(te|to|ta|tos|tas)|acabei de (to |te )?(dizer|ensinar)|já (to |te )(disse|ensinei)|não (me )?respondeste|não foi isso que|estás a confundir|enganaste-te|já te esqueceste)"
     // «Eu referia-me a X e não a Y»: a lição que ficou em Y, ou sem canção, passa para X.
     // Não se pede ao modelo: ele dizia que percebera e não mudava nada (2027-01-01).
-    static let engano = "\\b(referia-me|estava a referir-me|estava a falar|falava|queria dizer|era sobre|dizia respeito|respondia)\\b"
     static let corrigida = "Tens razão: falavas de "
     func emendar(_ frase: String) -> String? {
-        guard frase.range(of: Self.engano, options: [.regularExpression, .caseInsensitive]) != nil else { return nil }
         let corte = frase.range(of: "[,;]? (e )?não (era |é )?(a|à|ao|o|de|da|do|sobre)\\b", options: [.regularExpression, .caseInsensitive])
         let certa = mencoes(corte.map { String(frase[..<$0.lowerBound]) } ?? frase), errada = corte.flatMap { mencoes(String(frase[$0.upperBound...])).musicas.first?.first }
         guard let x = certa.musicas.first?.first else { return nil }
@@ -788,12 +796,21 @@ func noPortuguesDoZP(_ t: String) -> String {
     // As frases que dizem o contrário do que ela leu: do conde de Vimioso disse que
     // andava com boleeiros, e o que lá está é um protesto contra isso. Medido com
     // dezassete frases: apanhou seis das sete erradas, e não acusou nenhuma certa (2027-01-01).
+    // As notas do ZP contam tanto como os livros: sem elas, o Fado Vitória deixava de ser do Joaquim Campos.
     func contrarias(_ r: String, _ lido: [String], _ pergunta: String = "") async -> [String] {
         guard let e = fala.encefalo, !lido.isEmpty else { return [] }
         let t = lido.joined(separator: "\n").prefix(5200)
         func sim(_ p: String) -> Double { let v = e.impressao(de: "Texto: «\(t)»\n\n" + p, sistema: "Responde apenas com «Sim» ou «Não»."); return v.isFinite ? Double(v) : 0 }
+        func raras(_ x: String) -> Set<Substring> { Set(palavras(x).split(separator: " ").filter { $0.count > 3 }) }
+        func segunda(_ f: String) -> Double {
+            let p = raras(f)
+            guard let l = fala.lingua, let x = lido.max(by: { raras($0).intersection(p).count < raras($1).intersection(p).count }) else { return 0 }
+            let v = l.impressao(de: "Texto: «\(x.prefix(1500))»\n\nAfirmação: «\(f)»\n\nO texto confirma esta afirmação?", sistema: "Responde apenas com «Sim» ou «Não».")
+            return v.isFinite ? v : 0
+        }
+        func sim2(_ p: String) -> Bool { e.impressao(de: p, sistema: "Responde apenas com «Sim» ou «Não».") > 0 }
         // Uma a uma, e por palavras simples: embrulhado em «havia quem achasse que ele…», o erro passava.
-        let fs = Self.frases(r).filter { $0.count > 20 && $0.range(of: "\\bnão (o |a |te |lhe )?(sei|encontr|tenho|conheço)", options: [.regularExpression, .caseInsensitive]) == nil }
+        let fs = Self.frases(r).filter { $0.count > 20 && !conferidas.contains($0) && $0.range(of: "\\bnão (o |a |te |lhe )?(sei|encontr|tenho|conheço)|\\b(desculpa|tens razão|ensinaste|disseste|me deste)\\b", options: [.regularExpression, .caseInsensitive]) == nil }
         if fs.isEmpty { return [] }
         let partes = await fala.responder([(pergunta.isEmpty ? "" : "Pergunta: \(pergunta)\n") + fs.enumerated().map { "[\($0.offset + 1)] \($0.element)" }.joined(separator: "\n")], """
             Desfaz cada frase numerada nos factos que ela afirma, um por linha, assim: número | facto. Cada facto é uma frase curta e completa, com o nome da pessoa ou da coisa por extenso, em vez de «ele» ou «ela». \
@@ -802,10 +819,14 @@ func noPortuguesDoZP(_ t: String) -> String {
         var mas = Set<Int>()
         for l in partes.components(separatedBy: "\n") {
             guard let m = l.firstMatch(of: #/^\s*\[?(\d+)\]?\s*\|\s*(.{12,})$/#), let k = Int(m.1), k >= 1, k <= fs.count, !mas.contains(k - 1) else { continue }
-            let mau = sim("Afirmação: «\(m.2)»\n\nSegundo o texto, esta afirmação é falsa?") > 0 && sim("Afirmação: «\(m.2)»\n\nO texto confirma esta afirmação?") < 0
+            let falsa = sim("Afirmação: «\(m.2)»\n\nSegundo o texto, esta afirmação é falsa?"), certa = falsa > 0 ? sim("Afirmação: «\(m.2)»\n\nO texto confirma esta afirmação?") : 1
+            // O AMALIA é a segunda testemunha, com o excerto que mais fala daquilo: erra noutros sítios.
+            let mau = falsa > 0 && certa < 0 && segunda(String(m.2)) <= 0   // se ele o confirma, não se acusa
             if getenv("ZP_PROVA") != nil { aviso("    \(mau ? "CONTRA" : "ok    ") \(m.2)") }
-            if mau { mas.insert(k - 1) }
+            // «Havia quem a desse por cigana, mas não era» não afirma que era: conta o erro e desfá-lo.
+            if mau, !sim2("Uma pessoa disse: «\(fs[k - 1])»\n\nEssa pessoa dá por falso, ou por desmentido, que «\(m.2)»?") { mas.insert(k - 1) }
         }
+        for k in fs.indices where !mas.contains(k) { conferidas.insert(fs[k]) }   // à volta seguinte, só se confere o que mudou
         return mas.sorted().map { fs[$0] }
     }
     // Várias declarações que se juntaram enquanto ela pensava: guardam-se todas e
@@ -813,15 +834,17 @@ func noPortuguesDoZP(_ t: String) -> String {
     func dizerVarias(_ falas: [String], antes: inout [String], tocar: Int?) async -> [String: Any] {
         var guardadas: [String] = [], de: [String] = [], ditos: [String] = [], r: [String: Any] = ["aprendeu": false]
         for f in falas {
-            let d = mencoes(f)
-            if f.hasSuffix("?") || emendaOuPedido(f) || !aprender(f, d.musicas, d.artistas) {
-                let x = await dizer(f, antes: antes, tocar: tocar)
-                if let t = x["fim"] as? String { ditos.append(t); if x["falhou"] == nil { antes += [Self.resumo(f), t] } }
+            let t = await triar(f, antes: antes)
+            if t.especie != .ensina {
+                let x = await dizer(f, antes: antes, tocar: tocar, triada: t)
+                if let d = x["fim"] as? String { ditos.append(d); if x["falhou"] == nil { antes += [Self.resumo(f), d] } }
                 for k in ["lista", "faixas"] { if let v = x[k] { r[k] = v } }
                 if x["aprendeu"] as? Bool == true { r["aprendeu"] = true }
             } else {
+                let d = mencoes(t.inteira)
+                aprender(f, sobre: t.inteira)
                 guardadas.append(f); r["aprendeu"] = true
-                for n in gente(f, d) + d.artistas.map(\.0) + d.musicas.compactMap({ $0.first }).map({ "«\(semParenteses(M[$0].titulo))»" }) where !de.contains(n) { de.append(n) }
+                for n in gente(t.inteira, d) + d.artistas.map(\.0) + d.musicas.compactMap({ $0.first }).map({ "«\(semParenteses(M[$0].titulo))»" }) where !de.contains(n) { de.append(n) }
                 memoria.faz("INSERT INTO conversa (quem, texto, quando) VALUES ('zp', ?, ?)", [f, iso.string(from: Date())])
             }
         }
@@ -833,122 +856,9 @@ func noPortuguesDoZP(_ t: String) -> String {
         r["fim"] = ditos.joined(separator: "\n")
         return r
     }
-    func emendaOuPedido(_ f: String) -> Bool {
-        f.range(of: "\\b(toca|põe|mete|faz(-me)? uma lista|dá-me|quero ouvir|mostra-me|escolhe)\\b|" + Self.queixas + "|" + Self.engano, options: [.regularExpression, .caseInsensitive]) != nil
-    }
     // Uma opinião é de quem a teve, e do tempo em que a teve (pedido do ZP, 2027-01-01).
-    static let epocas = "\n\nEntre parênteses rectos está quem escreveu cada leitura, e em que ano. Uma opinião é de quem a escreveu e do seu tempo: a de 1904 mostra como se pensava então, e não como as coisas são. Quando isso pesar, situa-a por palavras tuas («no princípio do século XX, havia quem achasse que…»). Não juntes na mesma afirmação datas ou ideias de autores diferentes, nem dês a um o que é do outro; se não concordarem, di-lo. Numa recensão, distingue o livro recenseado de quem o critica. Não copies os parênteses, nem digas o autor ou o ano se não fizerem falta."
+    static let epocas = "\n\nEntre parênteses rectos está quem escreveu cada leitura, e o ano do livro. Esse ano não é o do que lá se conta: um livro de 1904 pode falar de gente que morreu cinquenta anos antes, e só dizes quando foi uma coisa se o texto o disser. Uma opinião é de quem a escreveu e do seu tempo: a de 1904 mostra como se pensava então, e não como as coisas são. Só quando for uma opinião, e isso pesar, a situas no tempo de quem a escreveu, por palavras tuas. Não juntes na mesma afirmação datas ou ideias de autores diferentes, nem dês a um o que é do outro; se não concordarem, di-lo. Numa recensão, distingue o livro recenseado de quem o critica. Não copies os parênteses, nem digas o autor ou o ano se não fizerem falta."
     static let deNome = "\\b(cham(a|ava|avam|am|ou|aram)(-se|-lhe|-no|-na)?|nomes?|alcunhas?|alcunhad[oa]|apelidos?|ofício|profissão)\\b"
-    func dizer(_ frase: String, antes: [String], tocar: Int?) async -> [String: Any] {
-        if let f = emendar(frase) {
-            fontes = []
-            for (q, t) in [("zp", frase), ("joana", f)] { memoria.faz("INSERT INTO conversa (quem, texto, quando) VALUES (?, ?, ?)", [q, t, iso.string(from: Date())]) }
-            return ["aprendeu": true, "fim": f]
-        }
-        if let f = respostaDaFicha(frase) {
-            fontes = []
-            for (q, t) in [("zp", frase), ("joana", f)] { memoria.faz("INSERT INTO conversa (quem, texto, quando) VALUES (?, ?, ?)", [q, t, iso.string(from: Date())]) }
-            return ["aprendeu": false, "fim": f]
-        }
-        // Uma queixa («eu já te ensinei isso!») não é matéria de música: é ela que
-        // volta atrás, com a pergunta que ficou por responder.
-        let queixa = antes.count >= 2 && frase.count < 70 && frase.range(of: Self.queixas, options: [.regularExpression, .caseInsensitive]) != nil
-        let porResponder = queixa ? antes[antes.count - 2] : ""
-        var procura = queixa ? porResponder + " " + frase : frase
-        let ditas = mencoes(procura), outros = gente(frase, ditas)
-        if ditas.musicas.isEmpty && letrasDitas(procura).isEmpty {
-            if !fio.isEmpty, procura.count >= 12, ditas.artistas.isEmpty && outros.isEmpty || procura.range(of: "\\b(outr[ao]s?|ess[ae]s?|dess[ae]s?|versões|versão|mesm[ao]|dele|dela)\\b", options: [.regularExpression, .caseInsensitive]) != nil { procura += " \(fio)" }
-        } else if let m = ditas.musicas.first?.first { fio = "«\(semParenteses(M[m].titulo))», por \(porQuem(m))" }
-        var (factos, ms, as_) = reunir(procura, tocar)
-        let aprendeu = !queixa && aprender(frase, procura == frase ? ms : [], procura == frase ? as_ : [])
-        // Uma lição sobre um nome guarda-se e mais nada: da Severa tirava logo uma moral (2027-01-01).
-        if aprendeu, frase.count < 400, frase.range(of: Self.deNome, options: [.regularExpression, .caseInsensitive]) != nil, let quem = outros.first ?? as_.first?.0 {
-            fontes = []
-            let f = "Fica guardado, para quando se falar de \(quem)."
-            for (q, t) in [("zp", frase), ("joana", f)] { memoria.faz("INSERT INTO conversa (quem, texto, quando) VALUES (?, ?, ?)", [q, t, iso.string(from: Date())]) }
-            return ["aprendeu": true, "fim": f]
-        }
-        if aprendeu, let f = await oQueAprendi(frase, ms.first?.first.map { "«\(semParenteses(M[$0].titulo))», por \(porQuem($0))" } ?? "") {
-            fontes = []
-            for (q, t) in [("zp", frase), ("joana", f)] { memoria.faz("INSERT INTO conversa (quem, texto, quando) VALUES (?, ?, ?)", [q, t, iso.string(from: Date())]) }
-            return ["aprendeu": true, "fim": f]
-        }
-        if aprendeu { factos = reunir(procura, tocar).factos }
-        var saida: [String: Any] = ["aprendeu": aprendeu]
-        var extra = aprendeu ? "\nO que ele acabou de dizer é verdade, e já o guardaste. Não o contradigas: mostra em poucas palavras que percebeste, e diz o que isso te sugere." + ((fala.impressao(frase) ?? 0) < -0.7 ? " Tu julgavas o contrário: aceita, mas diz-lho com franqueza, numa frase." : "") : ""
-        if procura != frase, !queixa { extra += "\nEstavam a falar de \(fio): se a pergunta dele não disser de quê, é disso." }
-        if queixa { extra += "\nEle queixa-se, e com razão, de que não respondeste a isto: «\(porResponder.prefix(600))» Responde agora a essa pergunta, com o que está nas notas e no que leste. Reconhece a falha em poucas palavras, sem lhe dares lições; se a resposta não estiver aqui, diz que não a encontras." }
-        let pede = frase.range(of: "\\b(toca|põe|mete|faz(-me)? uma lista|dá-me|quero ouvir|mostra-me|escolhe)\\b", options: [.regularExpression, .caseInsensitive]) != nil
-        if pede {
-            let l = lista(frase, ms, as_, tocar)
-            if l.count > 1 {
-                let f = minha.appending(path: "conversa.m3u8")
-                try? ("#EXTM3U\n" + l.map { "#EXTINF:\(Int(M[$0].duracao)),\(M[$0].artista) - \(M[$0].titulo)\n\(M[$0].linha)\n" }.joined()).write(to: f, atomically: true, encoding: .utf8)
-                saida["lista"] = f.path; saida["faixas"] = l.map { "\(M[$0].artista) — \(M[$0].titulo)" }
-                extra += "\nFizeste-lhe uma lista com \(l.count) músicas, que começa com \(enumerar(l.prefix(4).map { "«\(semParenteses(M[$0].titulo))» por \(porQuem($0))" })). Apresenta-lha em poucas palavras; ele já a vê."
-            } else { extra += "\nEle pediu música, mas não percebeste qual: pergunta-lhe." }
-        }
-        // As notas vão com a fala, e não com as instruções: assim só se lê de novo o que é novo.
-        var notas = (factos.isEmpty ? "\n\n[Não tens notas sobre isto." : "\n\n[Notas tuas:\n- " + factos.joined(separator: "\n- ")) + extra
-        let ondeLeu = frase.range(of: "\\b(onde|em que livro|que livro|de onde|quem)\\b.*\\b(leste|lestes|tiraste|sabes|diz isso|disse isso|livro)\\b", options: [.regularExpression, .caseInsensitive]) != nil && !antes.isEmpty
-        if ondeLeu { notas += "\n\nEle quer saber de onde vem o que disseste antes. " + (fontes.isEmpty ? "Não foi de nenhum livro que tenhas à mão: é o que te ficou, e pode estar errado." : "A resposta é: li-o em \(enumerar(fontes.map { $0.replacingOccurrences(of: "um texto que o ZP me mostrou, e que reviu", with: "um texto que tu me mostraste, revisto por ti") })). Diz-lho, com «li».") }
-        if !ondeLeu { lidas = [] }
-        // Com a letra à frente, os livros só confundem: respondiam com versos de outra.
-        let lido = pede || aprendeu || ondeLeu || factos.contains(where: { $0.hasPrefix("A letra de «") }) ? [] : await lidoSobre(procura, outros.isEmpty ? ms.map { semParenteses(M[$0[0]].titulo) } + as_.map(\.0) : outros, gente: outros)
-        if !outros.isEmpty, lido.isEmpty, !pede, !aprendeu, !ondeLeu { notas += "\nNão tens nada sobre \(enumerar(outros)): se não o souberes ao certo, diz-lhe simplesmente que não sabes, e não fales de outra coisa." }
-        if !lido.isEmpty { notas += "\n\nDo que leste, e que pode ou não responder:\n- " + lido.joined(separator: "\n- ") }
-        if lido.contains(where: { $0.hasPrefix("[") }) { notas += Self.epocas }
-        if getenv("ZP_PROVA") != nil { aviso("SABE:\n- " + factos.map { String($0.prefix(260)) }.joined(separator: "\n- ")) }
-        let contexto = notas + " " + antes.joined(separator: " ") + " " + frase
-        paraTreino = (Self.quemE, (antes + [frase + notas + "]"]).joined(separator: "\n\n"))
-        guard var r = await fala.responder(antes + [frase + notas + "]"], Self.quemE) else { saida["fim"] = "Hoje não consigo pensar."; saida["falhou"] = true; return saida }
-        if fala.encefalo != nil {
-            let d = duvidosas(r, contexto)
-            if !d.isEmpty {
-                aviso("duvidosas: \(d)")
-                r = await fala.responder(antes + [frase + notas + "\nNão afirmes isto, de que não tens a certeza: \(d.joined(separator: " ")) Se for preciso, diz simplesmente que não sabes.]"], Self.quemE, temperatura: 0.2) ?? r
-                for f in duvidosas(r, contexto) { aviso("cortada: \(f)"); r = r.replacingOccurrences(of: f, with: "") }
-            }
-        }
-        let contra = await contrarias(r, lido, frase)
-        if !contra.isEmpty {
-            aviso("contrárias ao que leu: \(contra)")
-            r = await fala.responder(antes + [frase + notas + "\nAtenção: o que leste NEGA isto: «\(contra.joined(separator: " "))» Lê outra vez, com cuidado com os «não» e com o que os autores desmentem.]"], Self.quemE, temperatura: 0.2) ?? r
-            for f in await contrarias(r, lido, frase) { aviso("cortada: \(f)"); r = r.replacingOccurrences(of: f, with: "") }
-        }
-        // Ao ZP trata-se por tu.
-        let cerimonia = "\\b([Vv]ocês?|[Oo] senhor|[Aa] senhora)\\b"
-        if r.range(of: cerimonia, options: .regularExpression) != nil {
-            r = await fala.responder(antes + [frase + notas + "\nTrata-o sempre por tu: nunca «você» nem «o senhor».]"], Self.quemE, temperatura: 0.2) ?? r
-            var frases: [String] = []
-            r.enumerateSubstrings(in: r.startIndex..., options: .bySentences) { f, _, _, _ in if let f, f.range(of: cerimonia, options: .regularExpression) == nil { frases.append(f) } }
-            r = frases.joined()
-        }
-        r = noPortuguesDoZP(r.replacingOccurrences(of: "\\s*\\[[^\\]]{0,120}\\]", with: "", options: .regularExpression))
-        // «Onde leste?» responde-se com os títulos certos; o resto diz-se à maneira dela.
-        if !ondeLeu, r.count >= 8 {
-            let dita = noPortuguesDoZP(fala.articular(r, frase: frase, notas: factos, lido: lido, antes: antes))
-            let pensado = r, serve = { (t: String) in !t.contains("[") && t.range(of: cerimonia, options: .regularExpression) == nil && self.duvidosas(t, contexto + " " + pensado).isEmpty }
-            // A uma pergunta, a voz não pode deixar cair a resposta: «o destino ou a sina» perdia-se ao dizê-lo.
-            func chaves(_ t: String) -> Set<String> { Set(palavras(t).split(separator: " ").map(String.init).filter { $0.count > 3 }) }
-            let primeira = chaves(String(pensado.prefix { !".!?".contains($0) })).subtracting(chaves(frase))
-            let falta = frase.contains("?") && !primeira.isEmpty && 2 * primeira.intersection(chaves(dita)).count < primeira.count
-            if falta { aviso("a voz calou a resposta: \(dita)") }
-            if serve(dita), !falta { r = dita }
-            r = travar(r, ideia: pensado, frase: frase, sabido: contexto, notas: notas) { mau in
-                let n = noPortuguesDoZP(self.fala.articular(pensado, frase: frase, notas: factos, lido: lido, antes: antes, sem: mau))
-                return n != pensado && serve(n) ? n : nil
-            }
-        }
-        if !ondeLeu { apontarFontes(r) }
-        if r.count < 8, let o = frase.firstMatch(of: #/^\s*(?i:(olá|bom dia|boa tarde|boa noite))\b.{0,24}$/#) { r = "\(o.1.prefix(1).uppercased() + o.1.dropFirst().lowercased()), ZP." }   // cumprimentar não precisa de certezas
-        if r.count < 8 { r = "Disso não tenho a certeza, e prefiro não inventar. Sabes tu?" }
-        saida["fim"] = r
-        memoria.faz("INSERT INTO conversa (quem, texto, quando) VALUES ('zp', ?, ?)", [frase, iso.string(from: Date())])
-        memoria.faz("INSERT INTO conversa (quem, texto, quando) VALUES ('joana', ?, ?)", [r, iso.string(from: Date())])
-        return saida
-    }
-
     // O que ela respondeu a pensar na canção errada não volta a ser lido.
     func esquecerEnganos(_ antes: inout [String]) {
         for k in antes.indices where k >= 3 && antes[k].hasPrefix(Self.corrigida) { antes[k - 2] = "Percebi." }

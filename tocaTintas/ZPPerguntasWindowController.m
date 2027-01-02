@@ -172,7 +172,10 @@ SOFTWARE.
         // Entretanto pode ele ter começado a escrever.
         if (!self.porResponder && !self.comentario.string.length && !self.window.attachedSheet) [self mostrar:ha ? p : nil];
         if (self.dela && !self.window.visible) {
-            if (ha && !self.joana.calada) [self.window orderFrontRegardless]; else [self.joana fechouSe:self];
+            if (ha && !self.joana.calada) {
+                [self.window setFrameOrigin:(self.window.screen ?: NSScreen.mainScreen).visibleFrame.origin];   // canto inferior esquerdo, longe do tocador
+                [self.window orderFrontRegardless];
+            } else [self.joana fechouSe:self];
         }
     }
     [super perceber:r];

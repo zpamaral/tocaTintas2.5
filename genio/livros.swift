@@ -203,12 +203,12 @@ extension Cerebro {
 
     // As passagens que respondem: as palavras da frase e as que a Joana lhe
     // juntar, em português e em inglês, porque os livros estão nas duas línguas.
-    func lidoSobre(_ frase: String, _ nomes: [String], gente: [String] = []) async -> [String] {
+    func lidoSobre(_ frase: String, _ nomes: [String], gente: [String] = [], tambem: String = "") async -> [String] {
         abrirEstante()
         var n = 0
         memoria.faz("SELECT COUNT(*) FROM livros WHERE lidas > 0") { n = Int(sqlite3_column_int($0, 0)) }
         if n == 0 || frase.count < 12 { return [] }
-        let extra = await fala.responder(["Pergunta: «\(frase)»"], "Vais procurar a resposta no índice de livros de história do fado e do jazz, em português e em inglês. Escreve só de três a oito palavras ou nomes próprios a procurar, separados por vírgulas, nas duas línguas quando forem diferentes. Se for um cumprimento, um pedido para tocar música ou conversa que nenhum livro esclareça, escreve só: nada.", temperatura: 0, maximo: 50, aParte: true) ?? ""
+        let extra = !tambem.isEmpty ? tambem : await fala.responder(["Pergunta: «\(frase)»"], "Vais procurar a resposta no índice de livros de história do fado e do jazz, em português e em inglês. Escreve só de três a oito palavras ou nomes próprios a procurar, separados por vírgulas, nas duas línguas quando forem diferentes. Se for um cumprimento, um pedido para tocar música ou conversa que nenhum livro esclareça, escreve só: nada.", temperatura: 0, maximo: 50, aParte: true) ?? ""
         // As palavras dele também contam. Só um cumprimento, ou coisa que o valha, não se procura.
         let dele = frase.split { !$0.isLetter }.map(String.init).filter { $0.count > 4 && !Self.vazias.contains(palavras($0)) }
         let conversa = palavras(extra) == "nada" || extra.isEmpty
@@ -269,7 +269,9 @@ extension Cerebro {
         for livro in livrosDele {
             let doNome = Set(palavras(deQuemE(livro)).split(separator: " ").map(String.init))
             var conta: [Int: Double] = [:], procuradas = Set(peso.keys)
-            for w in frase.split(whereSeparator: { !$0.isLetter }).map({ palavras(Self.forma(String($0))) }) where w.count > 3 && !Self.vazias.contains(w) && !doNome.contains(w) { procuradas.insert("\"\(w)\"") }
+            // Conta-se o tamanho da palavra como ele a disse: a forma de «jazz» é «jas», e por ter três letras nunca se procurava.
+            let perguntadas = Set(frase.split(whereSeparator: { !$0.isLetter }).filter { $0.count > 3 }.map { palavras(Self.forma(String($0))) }.filter { $0.count > 2 && !Self.vazias.contains($0) && !doNome.contains($0) })
+            for w in perguntadas { procuradas.insert("\"\(w)\"") }
             var total = 1.0
             memoria.faz("SELECT COUNT(*) FROM passagens WHERE livro = ?", [livro]) { total = max(1, sqlite3_column_double($0, 0)) }
             for q in procuradas {
@@ -277,6 +279,13 @@ extension Cerebro {
                 memoria.faz("SELECT rowid FROM passagens WHERE passagens MATCH ? AND livro = ?", [q, livro]) { quais.append(Int(sqlite3_column_int64($0, 0))) }
                 for id in quais { conta[id, default: 0] += (peso[q] ?? 1) * log(1 + total / Double(quais.count)) }
             }
+            // O capítulo que trata do assunto repete-lhe o nome, página após página: no do Seldes, «jazz».
+            var vezes: [Int: Int] = [:]
+            memoria.faz("SELECT rowid, forma FROM passagens WHERE livro = ?", [livro]) { s in
+                let k = texto(s, 1).split(whereSeparator: { !$0.isLetter }).filter { perguntadas.contains($0.lowercased()) }.count
+                if k > 0 { vezes[Int(sqlite3_column_int64(s, 0))] = min(k, 3) }
+            }
+            for id in conta.keys { conta[id]! += 0.5 * Double((-4...4).reduce(0) { $0 + (vezes[id + $1] ?? 0) }) + Double(vezes[id] ?? 0) }
             for (id, v) in conta { nota[id] = 3 * v; dele_.insert(id) }   // foi por ele que se perguntou
         }
         // Perguntando-se por alguém ou por uma canção, só serve o que fale deles: pela
@@ -303,29 +312,47 @@ extension Cerebro {
         var donos = Set<String>()
         for m in nota.sorted(by: { ($0.value, $1.key) > ($1.value, $0.key) }).prefix(10) { memoria.faz("SELECT livro FROM passagens WHERE rowid = ?", [m.key]) { donos.insert(texto($0, 0)) } }
         for f in porIdentificar() where donos.contains(f) { await identificar(f) }
-        var r: [String] = [], tamanho = 0, usadas = Set<Int>()
+        melhorUtilidade = 0
+        var r: [String] = [], tamanho = 0, usadas = Set<Int>(), desmentem = Set<Int>()
         var melhores = Array(nota.sorted { ($0.value, $1.key) > ($1.value, $0.key) }.prefix(4))
         // Dez candidatas pelas palavras; depois ela lê-as de uma vez, e diz quais respondem.
         // (2027-01-01: só pelas palavras, tornava a dar com 14 de 34 passagens; assim, com 26, em 14 s.)
         if fala.encefalo != nil, nota.count > 1 {
             let c = nota.sorted { ($0.value, $1.key) > ($1.value, $0.key) }.prefix(10)
             var excertos = ""
-            for (k, x) in c.enumerated() { memoria.faz("SELECT texto FROM passagens WHERE rowid = ?", [x.key]) { excertos += "[\(k + 1)] \(texto($0, 0).prefix(720))\n\n" } }
-            let dito = await fala.responder([excertos + "Pergunta: «\(frase.prefix(400))»"], "Recebes excertos numerados e uma pergunta. Escreve só os números dos excertos que respondem à pergunta, ou a parte dela, do melhor para o pior, separados por vírgulas; quatro no máximo. Se nenhum responder, escreve 0.", temperatura: 0, maximo: 16, aParte: true) ?? ""
-            var ordem: [Int] = []
-            for n in dito.split(whereSeparator: { !$0.isNumber }).compactMap({ Int($0) }) where n >= 1 && n <= c.count && !ordem.contains(n - 1) { ordem.append(n - 1) }
+            for (k, x) in c.enumerated() { memoria.faz("SELECT texto FROM passagens WHERE rowid = ?", [x.key]) { excertos += "[\(k + 1)] \(texto($0, 0).prefix(600))\n\n" } }
+            // E diz de que espécie é cada uma: de um sumário tirou «um caso bicudo» por descrição,
+            // e do que o Queriol cita para o negar, que o conde andava com boleeiros (2027-01-01).
+            let dito = await fala.responder([excertos + "Pergunta: «\(frase.prefix(400))»"], """
+                Recebes excertos numerados de livros e uma pergunta. Para cada excerto escreve uma linha: número = ESPÉCIE, utilidade.
+                ESPÉCIE: SUMÁRIO (lista de títulos, de assuntos ou de páginas, que não conta nada), RELATO (conta ou explica), DESMENTE (cita uma coisa para a negar) ou VERSOS.
+                utilidade: de 0 (não responde à pergunta) a 3 (responde-lhe em cheio).
+                """, temperatura: 0, maximo: 130, aParte: true) ?? ""
+            var util: [Int: Int] = [:], sumarios = Set<Int>()
+            for l in dito.components(separatedBy: "\n") {
+                // umas vezes escreve «1 = RELATO, 2», outras «[1] RELATO = 2»
+                guard let m = l.firstMatch(of: #/(\d+)\W+([\p{L}]{5,})\W+(\d)/#), let k = Int(m.1), k >= 1, k <= c.count else { continue }
+                if m.2.hasPrefix("SUM") { sumarios.insert(k - 1); continue }
+                if m.2.hasPrefix("DESM") { desmentem.insert(c[k - 1].key) }
+                util[k - 1] = Int(m.3)
+            }
+            melhorUtilidade = util.values.max() ?? 0
+            prova("PASSAGENS: " + dito.replacingOccurrences(of: "\n", with: "; "))
+            if !util.isEmpty || !sumarios.isEmpty, melhorUtilidade == 0 { return [] }   // nada disto responde: à frente dela, só a confundia
+            let ordem = util.filter { $0.value > 0 }.sorted { ($0.value, $1.key) > ($1.value, $0.key) }.map(\.key)
             if ordem.isEmpty && conversa && nomes.isEmpty { return [] }
-            // As que ela apontou, pela ordem dela; depois as das palavras, para o caso de se ter enganado.
-            let resto = c.indices.filter { !ordem.contains($0) }.prefix(max(0, (ordem.isEmpty ? 4 : 3) - ordem.count))
+            // As que ela apontou, pela ordem dela; se não se percebeu o que disse, as das palavras.
+            let resto = ordem.isEmpty ? Array(c.indices.prefix(4)) : []
             melhores = (ordem.prefix(4) + resto).enumerated().map { (key: c[$0.element].key, value: 1 - 0.1 * Double($0.offset)) }
         }
+        if melhores.isEmpty { return [] }   // só havia sumários
         for (k, m) in melhores.enumerated() where m.value > 0.45 * melhores.first!.value {
             for id in k == 0 ? [m.key, m.key + 1] : [m.key] where tamanho < 2600 && usadas.insert(id).inserted {   // da melhor, também o que vem a seguir
                 memoria.faz("SELECT p.texto, l.titulo, CASE WHEN p.livro LIKE 'colado:%' THEN 0 ELSE p.pagina END, p.livro = (SELECT livro FROM passagens WHERE rowid = ?), p.livro FROM passagens p JOIN livros l ON l.ficheiro = p.livro WHERE p.rowid = ?", [m.key, id]) { s in
                     if sqlite3_column_int(s, 3) == 0 { return }
                     let deQue = assunto[texto(s, 4)].map { texto(s, 0).hasPrefix("Sobre ") ? "" : "Sobre \($0): " } ?? ""
                     let dono = self.deQuemE(texto(s, 4))
-                    r.append((dono.isEmpty ? "" : "[\(dono)] ") + deQue + texto(s, 0)); tamanho += r.last!.count
+                    r.append((dono.isEmpty ? "" : "[\(dono.replacingOccurrences(of: ", (?=\\d)", with: ", num livro de ", options: .regularExpression))] ") + (desmentem.contains(id) ? "(cita isto para o negar) " : "") + deQue + texto(s, 0)); tamanho += r.last!.count
                     let pagina = sqlite3_column_int(s, 2), f = texto(s, 1) + (pagina > 0 ? ", p. \(pagina)" : "")
                     self.lidas.append((f, deQue + texto(s, 0)))
                     aviso("  \(f): \(r.last!.prefix(90))")
