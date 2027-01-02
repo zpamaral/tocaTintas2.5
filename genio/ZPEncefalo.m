@@ -180,14 +180,22 @@ static NSUInteger ZPIguais(NSData *a, NSData *b) {
     _uso[seq] = ++_agora;
     NSUInteger igual = MIN(ZPIguais(pecas, _tem[seq]), n - 1);
     llama_memory_t memoria = llama_get_memory(_ctx);
+    // O que a conversa já leu serve também a um trabalho à parte: conferir uma resposta relia a
+    // página inteira, e eram vinte segundos (2027-01-02).
+    NSUInteger daConversa = seq ? MIN(ZPIguais(pecas, _tem[0]), n - 1) : 0;
+    if (daConversa < igual + 64) daConversa = 0; else _uso[0] = _agora;
     // Se não couber, esquece-se primeiro o que não se usa há mais tempo.
-    while (n + 512 + self.ocupadas - _tem[seq].length / sizeof(llama_token) > cabe) {
+    while (n - daConversa + 512 + self.ocupadas - _tem[seq].length / sizeof(llama_token) > cabe) {
         llama_seq_id fora = -1;
         for (llama_seq_id s = 0; s < kSequencias; ++s) if (s != seq && _tem[s].length && (fora < 0 || _uso[s] < _uso[fora])) fora = s;
         if (fora < 0) break;
         llama_memory_seq_rm(memoria, fora, -1, -1); _tem[fora].length = 0;
     }
-    if (!igual || !llama_memory_seq_rm(memoria, seq, (llama_pos)igual, -1)) { llama_memory_seq_rm(memoria, seq, -1, -1); igual = 0; }
+    if (daConversa && _tem[0].length) {
+        llama_memory_seq_rm(memoria, seq, -1, -1);
+        llama_memory_seq_cp(memoria, 0, seq, 0, (llama_pos)daConversa);
+        igual = daConversa;
+    } else if (!igual || !llama_memory_seq_rm(memoria, seq, (llama_pos)igual, -1)) { llama_memory_seq_rm(memoria, seq, -1, -1); igual = 0; }
     if (![self entrar:pecas desde:igual em:seq]) return NO;
     _tem[seq] = pecas;
     return YES;
@@ -196,8 +204,12 @@ static NSUInteger ZPIguais(NSData *a, NSData *b) {
 #pragma mark Impressões e fala
 
 - (double)impressaoDe:(NSString *)pergunta sistema:(NSString *)sistema {
+    return [self impressaoA:@[ pergunta ] sistema:sistema];
+}
+
+- (double)impressaoA:(NSArray<NSString *> *)falas sistema:(NSString *)sistema {
     if (!_sim.count || !_nao.count) return NAN;
-    NSMutableData *pedido = [self pecasDe:[self moldar:@[ pergunta ] sistema:sistema] inicio:YES];
+    NSMutableData *pedido = [self pecasDe:[self moldar:falas sistema:sistema] inicio:YES];
     if (![self ler:pedido em:[self lugarPara:pedido]]) return NAN;
     const float *l = llama_get_logits_ith(_ctx, -1);
     if (!l) return NAN;

@@ -6503,7 +6503,7 @@ static void ZPLembrar(NSString *gesto, NSString *faixa, NSString *lista, double 
     static NSString *const kUltimoEstudo = @"ZPUltimoEstudoDaJoana";
     if (self.genioTask || self.curaTask || self.isRecording || self.conversa.window.visible || self.joana.acordada || NSProcessInfo.processInfo.lowPowerModeEnabled) return;   // um modelo de cada vez na memória
     NSDate *ultimo = [[NSUserDefaults standardUserDefaults] objectForKey:kUltimoEstudo];
-    if ([ultimo isKindOfClass:[NSDate class]] && [[NSCalendar currentCalendar] isDateInToday:ultimo]) { [self perguntaDoDia]; return; }
+    if ([ultimo isKindOfClass:[NSDate class]] && [[NSCalendar currentCalendar] isDateInToday:ultimo]) { [self perguntaDoDia]; [self porAJoanaALerAWikipedia]; return; }
     NSURL *genio = [[NSBundle mainBundle] URLForResource:@"genio" withExtension:nil];
     NSString *pasta = [self loadSongsDirectoryPath];
     NSFileManager *fm = [NSFileManager defaultManager];
@@ -6527,6 +6527,38 @@ static void ZPLembrar(NSString *gesto, NSString *faixa, NSString *lista, double 
             if (acabou.terminationReason != NSTaskTerminationReasonExit) return;
             [[NSUserDefaults standardUserDefaults] setObject:[NSDate date] forKey:kUltimoEstudo];
             [fraco perguntaDoDia];
+        });
+    };
+    NSError *erro = nil;
+    if (![task launchAndReturnError:&erro]) { NSLog(@"[Génio] %@", erro.localizedDescription); [log closeFile]; return; }
+    self.genioTask = task;
+}
+
+// Com o estudo do dia feito, vinte artistas da fonoteca por cada meia hora: lê as
+// páginas deles na Wikipédia, com vagar e sem modelo nenhum. Quando não há mais
+// ninguém por ver, só torna a perguntar no dia seguinte.
+- (void)porAJoanaALerAWikipedia {
+    static NSString *const kTudoLido = @"ZPWikipediaTudoLido";
+    if (self.genioTask) return;
+    NSDate *tudo = [[NSUserDefaults standardUserDefaults] objectForKey:kTudoLido];
+    if ([tudo isKindOfClass:[NSDate class]] && [[NSCalendar currentCalendar] isDateInToday:tudo]) return;
+    NSURL *genio = [[NSBundle mainBundle] URLForResource:@"genio" withExtension:nil];
+    if (!genio) return;
+    NSString *registo = [ZPPastaDoGenio() URLByAppendingPathComponent:@"wikipedia.log"].path;
+    [[NSFileManager defaultManager] createFileAtPath:registo contents:nil attributes:nil];   // só o da última vez
+    NSFileHandle *log = ZPRegistoParaAcrescentar(registo);
+    NSTask *task = [[NSTask alloc] init];
+    task.executableURL = genio;
+    task.arguments = @[@"wikipedia", [self loadSongsDirectoryPath], @"--quantos", @"20"];
+    task.standardInput = [NSFileHandle fileHandleWithNullDevice];
+    task.standardOutput = log ?: [NSFileHandle fileHandleWithNullDevice];
+    task.standardError = log ?: [NSFileHandle fileHandleWithNullDevice];
+    __weak typeof(self) fraco = self;
+    task.terminationHandler = ^(NSTask *acabou) {
+        [log closeFile];
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (fraco.genioTask == acabou) fraco.genioTask = nil;
+            if (acabou.terminationReason == NSTaskTerminationReasonExit && acabou.terminationStatus == 3) [[NSUserDefaults standardUserDefaults] setObject:[NSDate date] forKey:kTudoLido];
         });
     };
     NSError *erro = nil;

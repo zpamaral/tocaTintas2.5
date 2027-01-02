@@ -1825,6 +1825,50 @@ static BOOL ZPJuntarEtiquetas(NSString *caminho, NSArray<NSArray<NSString *> *> 
     return bem;
 }
 
+// As faixas do álbum que a Apple não tem: «; o álbum tem 11 e a Apple não tem a 06»,
+// ou nada. O «A Chieftains Celebration» salta da 5 para a 7, e o relatório dizia «10 de
+// 10 faixas» como se não faltasse nenhuma (2027-01-02). Procuram-se os números saltados
+// e, no fim do disco, o que falta até ao «trackCount», que só conta se for maior do que
+// o último número: no Double Negative diz 10, e são 11. Um vídeo também ocupa um número:
+// se houver saltos, pergunta-se por eles à Apple, e sem resposta não se afirma nada.
+static NSString *ZPFaixasQueAAppleNaoTem(NSArray<NSDictionary *> *doCatalogo, NSDictionary *album) {
+    NSMutableDictionary<NSNumber *, NSMutableIndexSet *> *numeros = [NSMutableDictionary dictionary];
+    NSMutableDictionary<NSNumber *, NSNumber *> *totais = [NSMutableDictionary dictionary];
+    for (NSDictionary *t in doCatalogo) {
+        const long n = [ZPOuNada(t[@"trackNumber"]) longValue], anunciadas = [ZPOuNada(t[@"trackCount"]) longValue];
+        NSNumber *disco = @([(ZPOuNada(t[@"discNumber"]) ?: @1) longValue]);
+        if (n <= 0) continue;
+        if (!numeros[disco]) numeros[disco] = [NSMutableIndexSet indexSet];
+        [numeros[disco] addIndex:(NSUInteger)n];
+        totais[disco] = @(MAX(totais[disco].longValue, MAX(n, anunciadas)));
+    }
+    BOOL saltos = NO;
+    for (NSNumber *disco in totais) if (numeros[disco].count < totais[disco].unsignedIntegerValue) saltos = YES;
+    if (!saltos || !album[@"collectionId"]) return @"";
+    BOOL respondeu = YES;
+    NSDictionary *r = ZPPedirJSON(ZPEndereco(@"https://itunes.apple.com/lookup",
+                                             @{ @"id": [album[@"collectionId"] description], @"entity": @"musicVideo",
+                                                @"country": album[@"loja"] ?: @"us", @"limit": @"200" }), &respondeu);
+    if (![ZPOuNada(r[@"results"]) count]) return @"";
+    for (NSDictionary *t in r[@"results"]) {
+        const long n = [ZPOuNada(t[@"trackNumber"]) longValue];
+        if (n > 0) [numeros[@([(ZPOuNada(t[@"discNumber"]) ?: @1) longValue])] addIndex:(NSUInteger)n];
+    }
+    NSMutableArray<NSString *> *faltam = [NSMutableArray array];
+    long total = 0;
+    for (NSNumber *disco in [totais.allKeys sortedArrayUsingSelector:@selector(compare:)]) {
+        total += totais[disco].longValue;
+        for (long n = 1; n <= totais[disco].longValue; ++n) {
+            if ([numeros[disco] containsIndex:(NSUInteger)n]) continue;
+            [faltam addObject:totais.count > 1 ? [NSString stringWithFormat:@"%02ld do CD%02ld", n, disco.longValue] : [NSString stringWithFormat:@"%02ld", n]];
+        }
+    }
+    if (!faltam.count) return @"";
+    NSString *quais = faltam.lastObject;
+    if (faltam.count > 1) quais = [NSString stringWithFormat:@"%@ e %@", [[faltam subarrayWithRange:NSMakeRange(0, faltam.count - 1)] componentsJoinedByString:@", "], faltam.lastObject];
+    return [NSString stringWithFormat:@"; o álbum tem %ld e a Apple não tem %@ %@", total, faltam.count > 1 ? @"as" : @"a", quais];
+}
+
 // O MusicBrainz não respondeu durante o processamento, que não esperou por ele:
 // pergunta-se outra vez de 10 em 10 minutos, até 24 horas, e juntam-se aos FLAC
 // os identificadores, o ISRC, a editora e o código de barras. Só o que falta:
@@ -2792,8 +2836,8 @@ NSString *ZPProcessarGravacaoAgora(NSURL *wav, NSURL *raiz, NSArray<NSURL *> **p
         BOOL duracoesDoMusica = NO;
         for (NSMutableDictionary *f in inteiras) if (!f[@"catalogo"] && !f[@"mb"]) duracoesDoMusica = YES;
         if (duracoesDoMusica) [rel addObject:@"Há faixas sem catálogo nem MusicBrainz: cortadas nas marcas do Música (±0,1 s), ou nos silêncios junto a elas. Convém rever essas fronteiras."];
-        [resumos addObject:[NSString stringWithFormat:@"%@ — %@: %lu de %lu faixas, %@%@%@", artistaDoAlbum, nomeDoAlbum,
-                            (unsigned long)escritas, (unsigned long)todas.count, bits,
+        [resumos addObject:[NSString stringWithFormat:@"%@ — %@: %lu de %lu faixas%@, %@%@%@", artistaDoAlbum, nomeDoAlbum,
+                            (unsigned long)escritas, (unsigned long)todas.count, ZPFaixasQueAAppleNaoTem(a[@"faixasDoCatalogo"], a[@"catalogo"]), bits,
                             alteradas ? [NSString stringWithFormat:@", ❗ %lu com som alterado", (unsigned long)alteradas] : @"",
                             comRepetidas ? [NSString stringWithFormat:@", ❗ %lu com som atrasado no BlackHole", (unsigned long)comRepetidas]
                             : exacto ? @", bit-exacto" : @", não bit-exacto"]];

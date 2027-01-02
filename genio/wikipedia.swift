@@ -1,4 +1,4 @@
-// A Wikipédia da Joana. Percorre-a sozinha, no estudo, mas só atrás dos artistas
+// A Wikipédia da Joana. Percorre-a sozinha, de meia em meia hora, mas só atrás dos artistas
 // da fonoteca, e nenhuma página entra sem provar que é de um músico e que é o
 // mesmo que o ZP tem: as «Ride» e os «Pixies» do mundo não são todos bandas.
 // Cada artista fica num ficheiro em genio/wikipedia, com os discos e o texto;
@@ -67,7 +67,7 @@ enum Wiki {
             if nome == "h3" || nome == "h4" { h3 = t; corrente = ""; continue }
             if t.isEmpty || h2.range(of: semInteresse, options: [.regularExpression, .caseInsensitive]) != nil { continue }
             let deDiscos = soDiscos || (h2 + " " + h3).range(of: "discogra|álbuns|albums|longas-duração", options: [.regularExpression, .caseInsensitive]) != nil
-            if nome == "p" { if t.count > 60 { p.prosa.append((h2, t)) }; continue }
+            if nome == "p" { if t.count > 60 { p.prosa.append((h3.isEmpty ? h2 : h2 + ": " + h3, t)) }; continue }
             if !deDiscos { continue }
             let seccao = h3.isEmpty ? (soDiscos ? h2 : "") : h3
             var x: DiscoDaWiki?
@@ -183,12 +183,12 @@ extension Cerebro {
         memoria.faz("COMMIT")
     }
 
-    // MARK: Sozinha, no estudo
+    // MARK: Sozinha, de meia em meia hora
 
     // Só cantores, bandas e músicos da fonoteca, os mais ouvidos primeiro. As óperas e as
     // orquestras ficam de fora: o «artista» delas é um elenco. Uma página por ano, chega.
-    func percorrerWikipedia(limite: Date, quantos: Int) async {
-        guard Self.quemPede != nil else { print("wikipédia: falta o contacto em genio/contacto.txt"); return }
+    @discardableResult func percorrerWikipedia(limite: Date, quantos: Int) async -> Int32 {
+        guard Self.quemPede != nil else { print("wikipédia: falta o contacto em genio/contacto.txt"); return 3 }
         abrirWikipedia()
         var feitos: [String: (String, Date)] = [:], lidos = 0, sem = 0
         memoria.faz("SELECT artista, estado, quando FROM wiki") { feitos[texto($0, 0)] = (texto($0, 1), iso.date(from: texto($0, 2)) ?? .distantPast) }
@@ -200,11 +200,59 @@ extension Cerebro {
         }.sorted { ($0.2, $1.0) > ($1.2, $0.0) }
         do { for (a, m, _) in fila.prefix(quantos) where Date() < limite { if try await consultarArtista(a, m) { lidos += 1 } else { sem += 1 } } } catch { }
         print("wikipédia: \(lidos) artistas lidos, \(sem) sem página que condiga, \(max(0, fila.count - lidos - sem)) por ver")
+        return fila.isEmpty ? 3 : 0   // 3: não há ninguém por ver
     }
 
     // MARK: Na conversa
 
     static let deDiscos = "\\b(ano|anos|data|quando|discos?|álbu(m|ns)|discografia|gravou|gravaram|lançou|lançaram|sai(u|ram)|singles?|EPs?)\\b"
+    // Os parágrafos, e a secção de cada um.
+    func textoDaWiki(_ nome: String) -> ([String], [String]) {
+        guard let t = try? String(contentsOf: fichaDaWiki(nome), encoding: .utf8), let i = t.range(of: "\nTEXTO\n") else { return ([], []) }
+        var h = "", s: [String] = [], b: [String] = []
+        for l in t[i.upperBound...].components(separatedBy: "\n") where !l.isEmpty {
+            if l.hasPrefix("— "), l.hasSuffix(" —") { h = String(l.dropFirst(2).dropLast(2)); continue }
+            for x in Self.bocados(l) { s.append(h); b.append(x) }
+        }
+        return (s, b)
+    }
+    static let meses = ["janeiro": "January", "fevereiro": "February", "março": "March", "abril": "April", "maio": "May", "junho": "June", "julho": "July", "agosto": "August", "setembro": "September", "outubro": "October", "novembro": "November", "dezembro": "December"]
+    static let diaSemAno = "\\b(?:\\d{1,2} (?:\(meses.values.joined(separator: "|")))|(?:\(meses.values.joined(separator: "|"))) \\d{1,2})\\b(?!,? \\d{4})"
+    // Um nome quase igual a um que está na página é esse, mal escrito: «Madragóra» é a Madragoa.
+    // «Universidade» ao pé de «University» é só português.
+    func nomesCertos(_ r: String, _ lido: [String]) -> String {
+        if lido.isEmpty { return r }
+        func longe(_ a: [Character], _ b: [Character]) -> Int {
+            var l = Array(0...b.count)
+            for i in a.indices { var antes = l[0]; l[0] = i + 1; for j in b.indices { let x = l[j + 1]; l[j + 1] = min(l[j + 1] + 1, l[j] + 1, antes + (a[i] == b[j] ? 0 : 1)); antes = x } }
+            return l[b.count]
+        }
+        var la: [String: String] = [:]
+        for w in lido.joined(separator: " ").split(whereSeparator: { !$0.isLetter }) where w.count > 5 && w.first!.isUppercase { la[palavras(Self.forma(String(w)))] = String(w) }
+        var certo = r
+        for w in Set(r.split(whereSeparator: { !$0.isLetter }).map(String.init)) where w.count > 6 && w.first!.isUppercase {
+            let f = palavras(Self.forma(w))
+            if la[f] != nil || lido.contains(where: { $0.contains(w) }) { continue }
+            let perto = la.filter { $0.key.prefix(5) == f.prefix(5) && $0.key.last == f.last && longe(Array($0.key), Array(f)) == 1 }
+            if perto.count == 1, let c = perto.first?.value { prova("NOME: \(w) → \(c)"); certo = certo.replacingOccurrences(of: "\\b\(w)\\b", with: c, options: .regularExpression) }
+        }
+        return certo
+    }
+    // Uma data composta: o dia está na página, mas o ano que ela lhe juntou, não. Emenda-se sem
+    // perguntar a ninguém: com o ano que a página dá, ou sem ano.
+    func datasCertas(_ r: String, _ lido: [String]) -> String {
+        var certa = r
+        for m in r.matches(of: #/(\d{1,2}) de (\p{L}+) de (\d{4})/#) {
+            guard let en = Self.meses[String(m.2).lowercased()] else { continue }
+            let d = String(m.1), a = String(m.3), dia = "\\b(?:\(d) \(en)|\(en) \(d)|\(d)(?:º)? de \(m.2))\\b"
+            let com = lido.filter { $0.range(of: dia, options: [.regularExpression, .caseInsensitive]) != nil }
+            if com.isEmpty || com.contains(where: { $0.range(of: dia + "(?:,| de)? \(a)", options: [.regularExpression, .caseInsensitive]) != nil || $0.contains("parece ser \(a))") }) { continue }
+            let certo = com.compactMap { $0.firstMatch(of: #/parece ser (\d{4})/#).map { String($0.1) } }.first
+            let nova = "\(d) de \(m.2)" + (certo.map { " de \($0)" } ?? "")
+            prova("DATA: \(m.0) → \(nova)"); certa = certa.replacingOccurrences(of: String(m.0), with: nova)
+        }
+        return certa
+    }
     static func perguntaPorDiscos(_ p: String) -> Bool {
         p.range(of: deDiscos, options: [.regularExpression, .caseInsensitive]) != nil && p.range(of: "\\b(nasc|morr|fale[cs]|form(ou|aram)|separ|acab)", options: [.regularExpression, .caseInsensitive]) == nil
     }
@@ -216,7 +264,7 @@ extension Cerebro {
             var ja = false; memoria.faz("SELECT 1 FROM wiki WHERE artista = ?", [simples(n)]) { _ in ja = true }
             if !ja { _ = try? await consultarArtista(n, M.indices.filter { M[$0].artista == n && !M[$0].linha.isEmpty }) }
         }
-        var r: [String] = [], certo = false
+        var r: [String] = [], certo = false, achadosDitos: [[String]] = []
         let chaves = nomes.map { simples($0) }
         func titulo(_ a: String) -> String { var t = a; memoria.faz("SELECT titulo FROM wiki WHERE artista = ?", [a]) { t = texto($0, 0) }; return t }
         if Self.perguntaPorDiscos(pergunta) {
@@ -233,7 +281,7 @@ extension Cerebro {
                 if !grandes.isEmpty { achados = grandes }
             }
             let maior = achados.map(\.1.count).max() ?? 0
-            for x in achados.filter({ $0.1.count == maior }).prefix(6) { r.append("[Wikipédia, «\(titulo(x.0))»] O disco «\(x.1)», de \(titulo(x.0)), é de \(x.2)" + (x.3.isEmpty ? "." : " (\(x.3)).")); certo = true; lidas.append(("«\(titulo(x.0))», na Wikipédia", r.last!)) }
+            for x in achados.filter({ $0.1.count == maior }).prefix(6) { achadosDitos.append([x.0, x.1]); r.append("[Wikipédia, «\(titulo(x.0))»] O disco «\(x.1)», de \(titulo(x.0)), é de \(x.2)" + (x.3.isEmpty ? "." : " (\(x.3)).")); certo = true; lidas.append(("«\(titulo(x.0))», na Wikipédia", r.last!)) }
             if achados.isEmpty, let a = chaves.first {
                 var l: [(String, String, String)] = []
                 memoria.faz("SELECT titulo, ano, seccao FROM wiki_discos WHERE artista = ? ORDER BY ano", [a]) { l.append((texto($0, 0), texto($0, 1), texto($0, 2))) }
@@ -242,23 +290,63 @@ extension Cerebro {
                 if !quais.isEmpty { r.append("[Wikipédia, «\(titulo(a))»] Discos de \(titulo(a))\(grandes.count > 2 ? ", só os álbuns de estúdio" : ""): " + quais.prefix(45).map { "«\($0.0)» (\($0.1))" }.joined(separator: ", ") + (quais.count > 45 ? ", e mais \(quais.count - 45)." : ".")); lidas.append(("«\(titulo(a))», na Wikipédia", r.last!)); certo = pergunta.range(of: "\\b(discos|álbuns|discografia|singles|EPs)\\b", options: [.regularExpression, .caseInsensitive]) != nil }
             }
         }
-        if certo { return (true, r) }
+        if certo {
+            // Com o disco vem o que o artigo conta dele: o ano, sozinho, é meia resposta.
+            for (a, t) in Array(NSOrderedSet(array: achadosDitos)).prefix(2).compactMap({ $0 as? [String] }).map({ ($0[0], $0[1]) }) {
+                var nome = a; memoria.faz("SELECT nome FROM wiki WHERE artista = ?", [a]) { nome = texto($0, 0) }
+                let b = textoDaWiki(nome).1.filter { $0.range(of: t, options: [.caseInsensitive, .diacriticInsensitive]) != nil && $0.range(of: "«\(t)»|\\b\(NSRegularExpression.escapedPattern(for: t))\\b", options: .regularExpression) != nil }
+                for x in b.prefix(3) { r.append("[Wikipédia, «\(titulo(a))»] " + x) }
+            }
+            return (true, r)
+        }
         for n in nomes.prefix(2) {
-            guard let t = try? String(contentsOf: fichaDaWiki(n), encoding: .utf8), let i = t.range(of: "\nTEXTO\n") else { continue }
-            let b = t[i.upperBound...].components(separatedBy: "\n").filter { $0.count > 60 }.flatMap { Self.bocados($0) }
+            let (seccoes, b) = textoDaWiki(n)
+            if b.isEmpty { continue }
+            let t = (try? String(contentsOf: fichaDaWiki(n), encoding: .utf8)) ?? ""
             let ingles = t.contains("//en.wikipedia"), fora = Set(palavras(Self.forma(n)).split(separator: " ").map(String.init))
-            let extra = !ingles ? "" : await fala.responder(["Pergunta: «\(pergunta)»"], "Escreve só de seis a dez palavras em inglês que devam vir no parágrafo que responde a esta pergunta, separadas por vírgulas: verbos e substantivos simples, com os sinónimos (para «separar-se»: split, disbanded, breakup, finished).", temperatura: 0, maximo: 60, aParte: true) ?? ""
-            let procuro = Set(palavras(Self.forma(pergunta + " " + extra)).split(separator: " ").map { String($0.prefix(6)) }.filter { $0.count > 3 && !Self.vazias.contains($0) }).subtracting(fora.map { String($0.prefix(6)) })
-            let c = b.enumerated().map { k, x -> (Int, Int) in
-                let p = Set(palavras(Self.forma(x)).split(separator: " ").map { String($0.prefix(6)) })
-                return (k, 2 * p.intersection(procuro).count + (k == 0 ? 3 : 0))
-            }.filter { $0.1 > 0 }.sorted { ($0.1, $1.0) > ($1.1, $0.0) }.prefix(9)
+            let extra = !ingles ? "" : await fala.responder(["Pergunta: «\(pergunta) \(seguintes)»"], "Escreve só de seis a dez palavras em inglês que devam vir no parágrafo que responde a esta pergunta, separadas por vírgulas: verbos e substantivos simples, com os sinónimos (para «separar-se»: split, disbanded, breakup, finished).", temperatura: 0, maximo: 60, aParte: true) ?? ""
+            let procuro = Set(palavras(Self.forma(pergunta + " " + seguintes + " " + extra)).split(separator: " ").map { String($0.prefix(6)) }.filter { $0.count > 3 && !Self.vazias.contains($0) }).subtracting(fora.map { String($0.prefix(6)) })
+            // Uma palavra que está em toda a página («band», «years») não escolhe parágrafo nenhum; uma rara, sim.
+            // O título da secção conta com ele: «Break-up». (À separação dos Beatles vinham os de Hamburgo, 2027-01-02.)
+            let formas = zip(b, seccoes).map { x, h in Set(palavras(Self.forma(h + " " + x)).split(separator: " ").map { String($0.prefix(6)) }) }
+            let daSeccao = seccoes.map { Set(palavras(Self.forma($0)).split(separator: " ").map { String($0.prefix(6)) }) }
+            var raro: [String: Double] = [:]
+            for w in procuro { let n = formas.filter { $0.contains(w) }.count; if n > 0 { raro[w] = log(1 + Double(b.count) / Double(n)) } }
+            // A abertura do artigo resume-o: vai sempre, sem mais exame.
+            let abertura = Array(b.indices.prefix { seccoes[$0].isEmpty }.prefix(4))
+            let c = b.indices.filter { !abertura.contains($0) }.map { k in (k, formas[k].reduce(0.0) { $0 + (raro[$1] ?? 0) } + daSeccao[k].reduce(0.0) { $0 + (raro[$1] ?? 0) }) }
+                .filter { $0.1 > 0 }.sorted { ($0.1, $1.0) > ($1.1, $0.0) }.prefix(14)
             prova("WIKI, CANDIDATAS: " + c.map { "\($0.0)" }.joined(separator: " ") + " de \(b.count) (\(extra))")
-            let bons = c.map { ($0.0, fala.encefalo == nil ? Double($0.1) : fala.peso("Excerto de um artigo sobre \(n): «\(b[$0.0].prefix(700))»\n\nPergunta: «\(pergunta)»\n\nEste excerto ajuda a responder à pergunta?")) }.filter { $0.1 > 0 }.sorted { $0.1 > $1.1 }.prefix(3)
+// Escolhe o da Apple: acertou tanto como o Gemma, em seis perguntas, e leva um quarto do tempo (2027-01-02).
+            var notados: [(Int, Double)] = []
+            for (k, p) in c {
+                let excerto = "«\(b[k].prefix(900))»\n\nPerguntas: «\(pergunta) \(seguintes)»"
+                // Com as perguntas seguintes à mistura dava a mesma nota a tudo. Pergunta-se-lhe duas vezes, com a
+                // pergunta só e alargada, e somam-se: à separação dos Beatles vieram os seis parágrafos certos.
+                var soma: Double?
+                for q in [pergunta, pergunta + " Quando, como e porquê?"] {
+                    if let a = await fala.tronco("Artigo sobre \(n).\n\nPergunta: «\(q)»\n\nParágrafo: «\(b[k].prefix(900))»", "Avalias se um parágrafo ajuda a responder a uma pergunta.", Ajuda.self) { soma = (soma ?? -2) + Double(a.nota) }
+                }
+                if let soma { notados.append((k, soma)) }
+                else { notados.append((k, fala.encefalo == nil ? p : 5 * fala.peso("Excerto de um artigo sobre \(n): " + excerto + "\n\nEste excerto ajuda a responder a alguma destas perguntas?"))) }
+            }
+            let bons = notados.enumerated().filter { $0.element.1 > 0 }.sorted { ($0.element.1, $1.offset) > ($1.element.1, $0.offset) }.map(\.element).prefix(6)
+            prova("NOTAS: " + notados.map { "\($0.0)=\(Int($0.1))" }.joined(separator: " "))
             // A razão de uma coisa vem muitas vezes no parágrafo a seguir.
             var quais = bons.map(\.0)
-            if let k = quais.first, k > 0, k + 1 < b.count, !quais.contains(k + 1) { quais.insert(k + 1, at: 1) }
-            for k in quais { r.append("[Wikipédia, «\(titulo(simples(n)))»] " + b[k]); lidas.append(("«\(titulo(simples(n)))», na Wikipédia", b[k])) }
+            if let k = quais.first, k + 1 < b.count, !quais.contains(k + 1) { quais.append(k + 1) }
+            quais = abertura + quais.sorted()   // pela ordem em que as coisas aconteceram
+            // «On 20 September», sem ano: é o último de que se falou antes, na mesma secção. Sem isto,
+            // a saída do Lennon passou de 1969 para 1970, o ano que estava à mão (2027-01-02).
+            func anoCorrente(_ k: Int) -> String {
+                if b[k].range(of: Self.diaSemAno, options: .regularExpression) == nil { return "" }
+                for j in stride(from: k, through: 0, by: -1) where seccoes[j] == seccoes[k] {
+                    let t = j < k ? b[j] : String(b[k][..<b[k].range(of: Self.diaSemAno, options: .regularExpression)!.lowerBound])
+                    if let a = t.matches(of: #/\b((?:19|20)\d\d)\b/#).last { return " (nas datas sem ano, parece ser \(a.1))" }
+                }
+                return ""
+            }
+            for k in quais { r.append("[Wikipédia, «\(titulo(simples(n)))»\(anoCorrente(k))] " + b[k]); lidas.append(("«\(titulo(simples(n)))», na Wikipédia", b[k])) }
         }
         return (false, r)
     }
@@ -277,6 +365,6 @@ extension Cerebro {
             let r = (try? await consultarArtista(a, M.indices.filter { M[$0].artista == a && !M[$0].linha.isEmpty })) ?? false
             print(r ? fichaDaWiki(a).path : "não encontrei página que condiga com «\(a)»"); return 0
         }
-        await percorrerWikipedia(limite: Date() + 1800, quantos: opcao("--quantos", 10)); return 0
+        return await percorrerWikipedia(limite: Date() + 900, quantos: opcao("--quantos", 10))
     }
 }

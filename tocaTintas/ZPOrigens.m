@@ -435,7 +435,10 @@ static NSString *ZPPrimeiroArtista(NSString *a) {
 // por admitir só ela própria.
 - (void)acrescentarOrigem {
     NSMenu *menu = [[NSMenu alloc] init];
-    for (NSArray *g in self.generos) {
+    // Por ordem alfabética, como a lista das sementes: «self.generos» vem das mais frequentes para as menos.
+    for (NSArray *g in [self.generos sortedArrayUsingComparator:^NSComparisonResult(NSArray *x, NSArray *y) {
+        return [x[0] localizedStandardCompare:y[0]];
+    }]) {
         if (self.origens[g[0]]) continue;
         NSMenuItem *item = [[NSMenuItem alloc] initWithTitle:[NSString stringWithFormat:@"%@  (%@)", g[0], g[1]]
                                                       action:@selector(acrescentarOrigemDoMenu:) keyEquivalent:@""];

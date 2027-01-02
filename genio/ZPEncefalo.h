@@ -21,6 +21,9 @@ NS_ASSUME_NONNULL_BEGIN
 // Não se lhe pede que escreva: lê-se o que ele ia dizer. NAN se falhar.
 - (double)impressaoDe:(NSString *)pergunta sistema:(NSString *)sistema NS_SWIFT_NAME(impressao(de:sistema:));
 
+// O mesmo, no fim de uma conversa: se o princípio já foi lido para responder, não se lê outra vez.
+- (double)impressaoA:(NSArray<NSString *> *)falas sistema:(NSString *)sistema NS_SWIFT_NAME(impressao(a:sistema:));
+
 // Quão previsível é `texto` como resposta a `falas`: a média do logaritmo da
 // probabilidade de cada peça (perto de 0, previsível; −4, inesperado). NAN se falhar.
 - (double)previsaoDe:(NSString *)texto a:(NSArray<NSString *> *)falas sistema:(NSString *)sistema NS_SWIFT_NAME(previsao(de:a:sistema:));
